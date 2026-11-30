@@ -1195,6 +1195,7 @@ async def test_a_text_turn_keeps_its_asks_in_the_session() -> None:
     await _collect(orch)
 
     (kept,) = _saved_state(store).asks
+    assert kept.is_open
     fields = {field.name: field for field in kept.fields}
     assert fields["grievance.description"].input_state is InputState.ASKED
     assert fields["enrolmentId"].input_state is InputState.PENDING

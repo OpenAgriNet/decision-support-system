@@ -40,23 +40,27 @@ class StoredAsk(BaseModel):
 
     ask: Ask
     fields: tuple[StoredField, ...] = ()
+    # A form journey still waiting on the farmer: picked up again next turn.
+    is_open: bool = False
     # None until the provider has answered.
     answered: Answered | None = None
 
 
 def store_ask(
-    ask: Ask, slots: Sequence[Slot], *, asked: Collection[str] = ()
+    ask: Ask,
+    slots: Sequence[Slot],
+    *,
+    is_settled: bool,
+    asked: Collection[str] = (),
 ) -> StoredAsk:
     """`asked`: the fields asked this turn."""
 
-    return StoredAsk(
-        ask=ask,
-        fields=tuple(
-            _store_field(slot, is_asked=slot.name in asked)
-            for slot in slots
-            if slot.field is not None
-        ),
+    fields = tuple(
+        _store_field(slot, is_asked=slot.name in asked)
+        for slot in slots
+        if slot.field is not None
     )
+    return StoredAsk(ask=ask, fields=fields, is_open=bool(fields) and not is_settled)
 
 
 def _store_field(slot: Slot, *, is_asked: bool) -> StoredField:

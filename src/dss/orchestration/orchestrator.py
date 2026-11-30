@@ -774,6 +774,7 @@ def _asks_to_keep(settlements: Sequence[AskSettlement]) -> tuple[StoredAsk, ...]
         store_ask(
             ask_settlement.ask,
             ask_settlement.frame.slots,
+            is_settled=ask_settlement.is_settled,
             asked=_asked_this_turn(ask_settlement.settlement),
         )
         for ask_settlement in settlements
