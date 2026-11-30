@@ -158,6 +158,8 @@ class TurnResult(BaseModel):
     # One entry per settled ask. Discovery searched every ask; the rest wait
     # on the farmer, so nothing after this sees them.
     discovery: DiscoveryResult
+    # The session's open form journeys this turn left alone, kept as they are.
+    waiting_asks: tuple[StoredAsk, ...] = ()
 
     @cached_property
     def settled_asks(self) -> tuple[Ask, ...]:
@@ -202,20 +204,21 @@ async def run_turn(  # noqa: PLR0913
     classified intent and whatever discovery found are discarded.
 
     `open_asks` are the session's form journeys still waiting on the farmer.
-    They join the turn's asks before discovery, so a farmer who asks about
-    something else mid-journey is still asked for what is missing.
+    One the message names, or every one when the message names nothing (a
+    bare reply), joins the turn's asks before discovery. The rest wait.
 
     Settlement runs after discovery. Only the settled asks' discovery is
     kept: an unsettled ask waits for the farmer's answer.
     """
 
     intent = Intent()
+    waiting_asks: tuple[StoredAsk, ...] = ()
     settlements: tuple[AskSettlement, ...] = ()
     discovery = _nothing_discovered()
     decision: ModerationDecision | None = None
 
     async def classify_then_discover() -> None:
-        nonlocal intent, settlements, discovery
+        nonlocal intent, waiting_asks, settlements, discovery
         classification = await _classify(
             turn, llm=intent_llm, prompts=prompts, scheme_catalog=scheme_catalog
         )
@@ -224,6 +227,7 @@ async def run_turn(  # noqa: PLR0913
         )
         joined = join_open_asks(read.asks, open_asks)
         intent = read.model_copy(update={"asks": joined.asks})
+        waiting_asks = joined.waiting
         discovery_of_every_ask = await _discover(
             intent.asks,
             turn,
@@ -262,6 +266,7 @@ async def run_turn(  # noqa: PLR0913
         decision=decision,
         settlements=settlements,
         discovery=discovery,
+        waiting_asks=waiting_asks,
     )
 
 

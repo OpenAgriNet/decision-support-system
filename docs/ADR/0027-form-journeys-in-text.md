@@ -62,12 +62,13 @@ Fields: option 1. Time limit: option 1.
 - **The session holds the turn's asks.** Each with its form fields' values
   and whether each was asked. Action, scheme and place are read again from
   the stored ask. Saved only on a turn moderation let through.
-- **An open form journey is picked up again** on every turn of the session.
-  A new ask with the same category, scheme and action is that ask: it keeps
-  the new reading and goes on with the stored values. An open ask the turn
-  does not name joins the turn, so the farmer is asked for what is missing
-  beside any other answer. Other asks (weather, prices) are read again from
-  the history, as before.
+- **An open form journey goes on** when the message names it again or names
+  no ask of its own (a bare reply). A new ask with the same category,
+  interaction, scheme and action is that ask: it keeps the new reading and
+  goes on with the stored values. When the farmer asks about something else,
+  that is answered and the journey waits in the session, untouched: asking
+  for its fields beside every other question would nag. Other asks (weather,
+  prices) are read again from the history, as before.
 - **A session lives one hour**, was 180 seconds. One key, forms included.
 
 ## 5. Consequences
@@ -76,8 +77,8 @@ Fields: option 1. Time limit: option 1.
   enrolment ID, phone, description. Redis already has a password and TLS and
   never saves to disk. Encrypting values at rest is left for later.
 - The OTP is still never stored.
-- A form journey survives a turn about something else, and a repeated request
-  does not start a second journey.
+- A form journey survives a turn about something else without nagging, and a
+  repeated request does not start a second journey.
 - Until the farmer's reply is read into a slot (#263, the planner's `settle`
   tool), a text-only client is asked the same group each turn. No client sends
   `acceptsForms: false` yet.

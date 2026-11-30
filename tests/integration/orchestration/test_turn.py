@@ -474,28 +474,50 @@ async def test_settlement_hears_what_discovery_found_and_if_forms_can_show() -> 
     assert heard == [{"discovery": found, "accepts_forms": False, "values_by_ask": {}}]
 
 
-async def test_an_open_ask_from_the_session_joins_the_turn() -> None:
-    """A farmer asks about rain mid-journey. The complaint is still open, so
-    it is searched and settled too, with the values it already has."""
-
-    complaint = an_ask(
+_OPEN_COMPLAINT = StoredAsk(
+    ask=an_ask(
         id=4,
         subject_categories=SubjectCategory.GRIEVANCE,
         interaction_type=InteractionType.ACT,
         action=ProviderAction.SUPPORT,
         scheme=Scheme(code="PM-KISAN", name="PM Kisan Samman Nidhi"),
-    )
-    open_ask = StoredAsk(
-        ask=complaint,
-        fields=(StoredField(name="enrolmentId", value="PMK1"),),
-        is_open=True,
-    )
+    ),
+    fields=(StoredField(name="enrolmentId", value="PMK1"),),
+    is_open=True,
+)
+
+
+async def test_a_reply_goes_on_with_the_sessions_open_ask() -> None:
+    """ "PMK1234" names no ask of its own. The open complaint is searched and
+    settled, with the values it already has."""
+
     discovery = _FakeDiscovery()
     heard: list[dict[str, object]] = []
 
     def settle(asks: Sequence[Ask], **context: object) -> tuple[AskSettlement, ...]:
         heard.append(context)
         return settles_every_ask(asks)
+
+    result = await run_turn(
+        _turn("PMK1234"),
+        intent_llm=_FakeIntentLLM(IntentClassification()),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=FakePromptProvider(),
+        policies=[],
+        discover_providers=discovery,
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settle,
+        open_asks=(_OPEN_COMPLAINT,),
+    )
+
+    (complaint,) = result.intent.asks
+    assert complaint.id == 0 and complaint.scheme == _OPEN_COMPLAINT.ask.scheme
+    assert discovery.asks_seen == [(complaint,)]
+    assert heard[0]["values_by_ask"] == {0: {"enrolmentId": "PMK1"}}
+
+
+async def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
+    discovery = _FakeDiscovery()
 
     result = await run_turn(
         _turn("will it rain?"),
@@ -505,14 +527,13 @@ async def test_an_open_ask_from_the_session_joins_the_turn() -> None:
         policies=[],
         discover_providers=discovery,
         area_lookup=FakeAreaLookup(),
-        settle_asks=settle,
-        open_asks=(open_ask,),
+        settle_asks=settles_every_ask,
+        open_asks=(_OPEN_COMPLAINT,),
     )
 
-    rain, joined = result.intent.asks
-    assert joined.id == 1 and joined.scheme == complaint.scheme
-    assert discovery.asks_seen == [(rain, joined)]
-    assert heard[0]["values_by_ask"] == {1: {"enrolmentId": "PMK1"}}
+    (rain,) = result.intent.asks
+    assert discovery.asks_seen == [(rain,)]
+    assert result.waiting_asks == (_OPEN_COMPLAINT,)
 
 
 async def test_only_the_settled_asks_discovery_goes_on() -> None:

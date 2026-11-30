@@ -6,7 +6,13 @@ from __future__ import annotations
 from dataclasses import replace
 
 from dss.core.forms.models import ActionField, FieldSource
-from dss.core.intent.models import Ask, InteractionType, Scheme, SubjectCategory
+from dss.core.intent.models import (
+    Ask,
+    GuessedScheme,
+    InteractionType,
+    Scheme,
+    SubjectCategory,
+)
 from dss.core.settlement.ask_state import (
     InputState,
     StoredAsk,
@@ -144,17 +150,57 @@ def test_a_new_ask_like_an_open_one_goes_on_with_its_values() -> None:
     assert joined.values_by_ask == {0: {"enrolmentId": "PMK1"}}
 
 
-def test_an_open_ask_the_turn_does_not_name_joins_after_the_new_ones() -> None:
-    joined = join_open_asks((_RAIN,), (_open(_kisan_complaint(0)),))
+def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
+    """Asking for the complaint's fields on every other question would nag."""
 
-    assert [ask.id for ask in joined.asks] == [0, 1]
-    assert joined.asks[1].scheme == _PM_KISAN
+    waiting = _open(_kisan_complaint(0))
+
+    joined = join_open_asks((_RAIN,), (waiting,))
+
+    assert joined.asks == (_RAIN,)
+    assert joined.waiting == (waiting,)
+
+
+def test_a_message_with_no_ask_of_its_own_goes_on_with_the_open_ask() -> None:
+    """A bare reply ("PMK1234", "hello") names nothing new."""
+
+    joined = join_open_asks((), (_open(_kisan_complaint(5), enrolmentId="PMK1"),))
+
+    assert [(ask.id, ask.scheme) for ask in joined.asks] == [(0, _PM_KISAN)]
+    assert joined.values_by_ask == {0: {"enrolmentId": "PMK1"}}
+    assert joined.waiting == ()
+
+
+def test_a_question_about_the_scheme_is_not_the_complaint() -> None:
+    """ "Full form of PM-KISAN" names the scheme, but wants an answer."""
+
+    question = an_ask(
+        id=0,
+        subject_categories=SubjectCategory.GRIEVANCE,
+        interaction_type=InteractionType.ADVISE,
+        scheme=_PM_KISAN,
+    )
+
+    joined = join_open_asks((question,), (_open(_kisan_complaint(0)),))
+
+    assert joined.asks == (question,)
+    assert len(joined.waiting) == 1
+
+
+def test_a_guessed_scheme_is_the_same_scheme() -> None:
+    guessed = _kisan_complaint(0).model_copy(
+        update={"scheme": GuessedScheme(scheme=_PM_KISAN)}
+    )
+
+    joined = join_open_asks((guessed,), (_open(_kisan_complaint(0)),))
+
+    assert joined.waiting == ()
 
 
 def test_an_ask_that_is_not_open_does_not_join() -> None:
     closed = StoredAsk(ask=_kisan_complaint(0), is_open=False)
 
-    assert join_open_asks((_RAIN,), (closed,)).asks == (_RAIN,)
+    assert join_open_asks((), (closed,)).asks == ()
 
 
 def test_another_scheme_is_another_ask() -> None:
@@ -164,4 +210,5 @@ def test_another_scheme_is_another_ask() -> None:
         (_kisan_complaint(0, scheme=pmfby),), (_open(_kisan_complaint(0)),)
     )
 
-    assert [ask.scheme for ask in joined.asks] == [pmfby, _PM_KISAN]
+    assert [ask.scheme for ask in joined.asks] == [pmfby]
+    assert len(joined.waiting) == 1

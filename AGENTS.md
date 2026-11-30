@@ -97,8 +97,9 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   form's `ActionSchema` (fixed from the schema, provider from discovery,
   farmer from the farmer), asked a group at a time: what init does not need,
   then what it needs, then the OTP (ADR-0027, proposed). The session keeps
-  the turn's asks; an open form journey is picked up again each turn, and a
-  new ask with the same category, scheme and action is that ask. Other asks
+  the turn's asks; an open form journey goes on when the message names it
+  or names nothing new, and waits otherwise. A new ask with the same
+  category, interaction, scheme and action is that ask. Other asks
   are read again from the history.
 - Session state: Redis (ADR-0022), through `redis` (redis-py). A `SessionStore`
   (orchestration) over a plain `KeyValueStore` port: `get`, `set` with a time

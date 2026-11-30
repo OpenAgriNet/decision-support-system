@@ -1248,6 +1248,27 @@ async def test_a_turn_picks_up_the_sessions_open_asks() -> None:
     assert [ask.subject_category for ask in settled[0]] == ["Grievance"]
 
 
+async def test_an_open_journey_waits_in_the_session_through_another_question() -> None:
+    store = FakeKeyValueStore()
+    complaint = StoredAsk(
+        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE), is_open=True
+    )
+    store.values["c1:s1"] = SessionState(asks=(complaint,)).model_dump_json()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("Wheat is 2,275 Rs [1]."),
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    kept = _saved_state(store).asks
+    assert complaint in kept
+    assert [ask.ask.subject_category for ask in kept] == ["Market", "Grievance"]
+
+
 async def test_a_refused_turn_keeps_no_asks() -> None:
     store = FakeKeyValueStore()
     orch, _ = _build(

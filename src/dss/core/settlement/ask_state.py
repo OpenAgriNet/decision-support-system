@@ -11,7 +11,13 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict
 
 from dss.core.forms.models import FieldSource, JsonScalar
-from dss.core.intent.models import Ask, AskId, Scheme
+from dss.core.intent.models import (
+    Ask,
+    AskId,
+    GuessedScheme,
+    Scheme,
+    UnlistedScheme,
+)
 from dss.core.settlement.models import Resolved, Slot
 
 
@@ -84,44 +90,86 @@ def _kept_value(slot: Slot) -> JsonScalar | None:
 
 @dataclass(frozen=True)
 class JoinedAsks:
-    """The turn's asks, with the open ones from the session among them, ids
-    unique in the turn."""
+    """The turn's asks, with the open ones it picks up among them, ids unique
+    in the turn."""
 
     asks: tuple[Ask, ...]
     # The values each ask already has for its form fields, by turn id.
     values_by_ask: Mapping[AskId, Mapping[str, JsonScalar]]
+    # Open asks this turn leaves alone. Kept as they are, for a later turn.
+    waiting: tuple[StoredAsk, ...]
 
 
 def join_open_asks(new_asks: Sequence[Ask], stored: Sequence[StoredAsk]) -> JoinedAsks:
-    """A new ask like an open one is that ask: it keeps the new reading and
-    goes on with the stored values. An open ask the turn does not name joins
-    after the new ones."""
+    """A new ask that is an open one goes on with its stored values. With no
+    ask of its own, the message (a bare reply, "hello") goes on with every
+    open ask. Otherwise the open asks wait: asking for their fields beside an
+    unrelated question would nag."""
 
-    unmatched = [ask for ask in stored if ask.is_open]
-    values_by_ask: dict[AskId, Mapping[str, JsonScalar]] = {}
-    for ask in new_asks:
-        match = next(
-            (open_ask for open_ask in unmatched if _is_same(ask, open_ask.ask)), None
-        )
-        if match is not None:
-            unmatched.remove(match)
-            values_by_ask[ask.id] = _values_of(match)
-    rejoined = tuple(
-        open_ask.ask.model_copy(update={"id": AskId(len(new_asks) + position)})
-        for position, open_ask in enumerate(unmatched)
+    open_asks = [ask for ask in stored if ask.is_open]
+    if not new_asks:
+        return _go_on_with(open_asks)
+    matches = {ask.id: _find_same(ask, open_asks) for ask in new_asks}
+    named = [match for match in matches.values() if match is not None]
+    return JoinedAsks(
+        asks=tuple(new_asks),
+        values_by_ask={
+            ask_id: _values_of(match)
+            for ask_id, match in matches.items()
+            if match is not None
+        },
+        waiting=tuple(ask for ask in open_asks if ask not in named),
     )
-    for ask, open_ask in zip(rejoined, unmatched, strict=True):
-        values_by_ask[ask.id] = _values_of(open_ask)
-    return JoinedAsks(asks=(*new_asks, *rejoined), values_by_ask=values_by_ask)
 
 
-def _is_same(new: Ask, stored: Ask) -> bool:
-    return _identity(new) == _identity(stored)
+def _go_on_with(open_asks: Sequence[StoredAsk]) -> JoinedAsks:
+    asks = tuple(
+        open_ask.ask.model_copy(update={"id": AskId(position)})
+        for position, open_ask in enumerate(open_asks)
+    )
+    return JoinedAsks(
+        asks=asks,
+        values_by_ask={
+            ask.id: _values_of(open_ask)
+            for ask, open_ask in zip(asks, open_asks, strict=True)
+        },
+        waiting=(),
+    )
 
 
-def _identity(ask: Ask) -> tuple[str, str | None, str | None]:
-    scheme = ask.scheme.code if isinstance(ask.scheme, Scheme) else None
-    return (ask.subject_category, scheme, ask.known_action)
+def _find_same(ask: Ask, open_asks: Sequence[StoredAsk]) -> StoredAsk | None:
+    return next(
+        (
+            open_ask
+            for open_ask in open_asks
+            if _identity(open_ask.ask) == _identity(ask)
+        ),
+        None,
+    )
+
+
+def _identity(ask: Ask) -> tuple[object, ...]:
+    """Everything that says which request an ask is. Place and subject words
+    are left out: a later turn may say them differently."""
+
+    return (
+        ask.subject_category,
+        ask.interaction_type,
+        _scheme_identity(ask.scheme),
+        ask.action,
+    )
+
+
+def _scheme_identity(
+    scheme: Scheme | GuessedScheme | UnlistedScheme | None,
+) -> str | None:
+    match scheme:
+        case Scheme(code=code) | GuessedScheme(scheme=Scheme(code=code)):
+            return code
+        case UnlistedScheme(name=name):
+            return name
+        case None:
+            return None
 
 
 def _values_of(stored: StoredAsk) -> Mapping[str, JsonScalar]:

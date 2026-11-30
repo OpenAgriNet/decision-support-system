@@ -436,7 +436,7 @@ class TextPath:
         if not result.intent.asks:
             yield await self._no_match(turn)
             return
-        session.update_asks(_asks_to_keep(result.settlements))
+        session.update_asks((*_asks_to_keep(result.settlements), *result.waiting_asks))
 
         # The turn keeps discovery for the settled asks only, so only those get a
         # form. The rest wait on the farmer.
