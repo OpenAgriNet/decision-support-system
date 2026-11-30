@@ -273,15 +273,47 @@ class ClassifiedAsk(BaseModel):
 
 
 # The raw model output. resolve_places turns it into an Intent, below.
+class OpenAskStatus(StrEnum):
+    CONTINUES = "continues"
+    WAITS = "waits"
+    DROPPED = "dropped"
+
+
+class OpenAskReading(BaseModel):
+    """What the latest query means for one open request, named by its number
+    in the list."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    number: int
+    status: OpenAskStatus
+
+
 class IntentClassification(BaseModel):
     """Every ask in the user's query, each with the place the user named for
-    it, and how sure you are.
+    it, and how sure you are. One reading per open request listed, if any.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     asks: tuple[ClassifiedAsk, ...] = ()
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    open_asks: tuple[OpenAskReading, ...] = ()
+
+
+class OpenAskBrief(BaseModel):
+    """An open request as intent is told of it: field labels, never values,
+    so the farmer's details stay out of the model."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    number: int  # from 1, in the session's order
+    category: str
+    scheme: str | None
+    action: str | None
+    given: tuple[str, ...]
+    missing: tuple[str, ...]
+    asked: tuple[str, ...]
 
 
 class Intent(BaseModel):

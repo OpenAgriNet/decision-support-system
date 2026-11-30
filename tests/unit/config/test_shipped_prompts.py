@@ -29,6 +29,7 @@ from dss.core.forms.models import FormContext, FormReference
 from dss.core.intent.models import (
     ClassifiedAsk,
     InteractionType,
+    OpenAskBrief,
     Scheme,
     SchemeEntry,
     SubjectCategory,
@@ -55,6 +56,7 @@ def _intent_prompt(
     schemes: tuple[SchemeEntry, ...] = (),
     *,
     lang: str = "en",
+    open_asks: tuple[OpenAskBrief, ...] = (),
 ) -> str:
     return _service().get_prompt(
         PromptIdentifier.INTENT,
@@ -64,6 +66,7 @@ def _intent_prompt(
             "interactions": ", ".join(i.value for i in InteractionType),
             "history": history,
             "schemes": schemes,
+            "open_asks": open_asks,
         },
     )
 
@@ -149,6 +152,7 @@ def _history_placeholders(identifier: PromptIdentifier) -> dict:
             "categories": ", ".join(c.value for c in SubjectCategory),
             "interactions": ", ".join(i.value for i in InteractionType),
             "schemes": (),
+            "open_asks": (),
         }
     return {"policies": ()}
 
@@ -214,6 +218,41 @@ def test_intent_prompt_renders_the_history() -> None:
     assert "Conversation so far (oldest first):" in prompt
     assert "  user: What is the wheat price?" in prompt
     assert "  assistant: Wheat is ₹2,275 per quintal." in prompt
+
+
+_OPEN_COMPLAINT = OpenAskBrief(
+    number=1,
+    category="Grievance",
+    scheme="PM-KISAN",
+    action="support",
+    given=("Grievance category code",),
+    missing=("Enrolment ID", "Grievance description"),
+    asked=("Enrolment ID",),
+)
+
+
+def test_intent_prompt_lists_each_open_ask_by_what_is_given_and_missing() -> None:
+    """Labels only, never a value: the farmer's values stay out of the model."""
+
+    prompt = _intent_prompt(open_asks=(_OPEN_COMPLAINT,))
+
+    assert "1. Grievance / PM-KISAN / support" in prompt
+    assert "given: Grievance category code" in prompt
+    assert "missing: Enrolment ID, Grievance description" in prompt
+    assert "asked last: Enrolment ID" in prompt
+    for status in ("continues", "waits", "dropped"):
+        assert status in prompt
+
+
+def test_intent_prompt_without_open_asks_has_no_open_section() -> None:
+    assert "Open requests" not in _intent_prompt()
+
+
+@pytest.mark.parametrize("lang", ["en", "hi"])
+def test_every_intent_prompt_lists_the_open_asks(lang: str) -> None:
+    assert "1. Grievance / PM-KISAN / support" in _intent_prompt(
+        open_asks=(_OPEN_COMPLAINT,), lang=lang
+    )
 
 
 def test_intent_prompt_asks_for_the_place_name_in_english() -> None:

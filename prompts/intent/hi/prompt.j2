@@ -74,3 +74,14 @@ place: वह स्थान जहाँ उपयोगकर्ता कह
   {{ message.prompt_line }}
 {%- endfor %}
 {%- endif %}
+{%- if open_asks %}
+
+Open requests in this conversation, each waiting on the user:
+{%- for open_ask in open_asks %}
+  {{ open_ask.number }}. {{ open_ask.category }} / {{ open_ask.scheme or 'no scheme' }} / {{ open_ask.action or 'no action' }}; given: {{ open_ask.given | join(', ') or 'nothing' }}; missing: {{ open_ask.missing | join(', ') or 'nothing' }}{% if open_ask.asked %}; asked last: {{ open_ask.asked | join(', ') }}{% endif %}
+{%- endfor %}
+For each, return in open_asks its number and a status:
+- continues: the latest query answers it or is about it ('PMK1234', 'it is about the payment', 'my kisan complaint'). Do not list it again as a new ask.
+- waits: the latest query is about something else ('full form of PMFBY', 'will it rain?'). The request stays open.
+- dropped: the user gives it up ('forget the complaint', 'it is sorted now').
+{%- endif %}
