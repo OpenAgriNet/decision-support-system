@@ -89,6 +89,18 @@ def test_two_entries_for_one_ask_are_refused() -> None:
         DiscoveryResult(asks=(twice, twice), events=())
 
 
+def test_a_narrowed_discovery_keeps_only_the_named_asks_and_every_event() -> None:
+    unservable = AskUnservable(ask_id=1, capabilities=())
+    discovery = a_discovery(
+        discovered(0), discovered(1), discovered(2), events=(unservable,)
+    )
+
+    narrowed = discovery.narrowed_to(frozenset({0, 2}))
+
+    assert [entry.ask.id for entry in narrowed.asks] == [0, 2]
+    assert narrowed.events == (unservable,)
+
+
 def test_a_discovery_names_each_category_its_asks_are_about_once() -> None:
     discovery = a_discovery(
         discovered(an_ask(id=0, subject_categories=SubjectCategory.MARKET)),

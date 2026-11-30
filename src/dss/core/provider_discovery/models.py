@@ -338,6 +338,13 @@ class DiscoveryResult:
     def find(self, ask_id: AskId) -> DiscoveredAsk | None:
         return next((ask for ask in self.asks if ask.ask.id == ask_id), None)
 
+    def narrowed_to(self, ask_ids: frozenset[AskId]) -> DiscoveryResult:
+        """Events stay whole: they say what the search did, not what is used."""
+
+        return replace(
+            self, asks=tuple(ask for ask in self.asks if ask.ask.id in ask_ids)
+        )
+
     def with_each_ask(
         self, change: Callable[[DiscoveredAsk], DiscoveredAsk]
     ) -> DiscoveryResult:
