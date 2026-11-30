@@ -96,8 +96,10 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   asked. For a text-only client, a form's fields become slots too, from the
   form's `ActionSchema` (fixed from the schema, provider from discovery,
   farmer from the farmer), asked a group at a time: what init does not need,
-  then what it needs, then the OTP. Settlement keeps no state yet: the reply
-  comes back in the history.
+  then what it needs, then the OTP (ADR-0027, proposed). The session keeps
+  the turn's asks; an open form journey is picked up again each turn, and a
+  new ask with the same category, scheme and action is that ask. Other asks
+  are read again from the history.
 - Session state: Redis (ADR-0022), through `redis` (redis-py). A `SessionStore`
   (orchestration) over a plain `KeyValueStore` port: `get`, `set` with a time
   to live, and redis-py's single-server lock (not Redlock), ownerless, with
