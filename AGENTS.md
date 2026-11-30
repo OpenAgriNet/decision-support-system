@@ -80,8 +80,11 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   `default` together (the registry's `or` filter), and a lookup failure costs
   the ranking, never the turn. Unset
   (the default), no ranking applies anywhere.
-- Settlement: right after intent, code checks that each ask has the facts it
-  needs, before any provider is searched for (ADR-0023, proposed). Each fact
+- Settlement: the planner stage's first step (ADR-0023, ADR-0026, proposed).
+  After intent and discovery, code checks that each ask has the facts it
+  needs, before any provider is called. Discovery searches every ask; only
+  the settled asks' discovery goes on, so the planner never sees an
+  unsettled one. Each fact
   is a slot: action, scheme, place. Which slots an ask needs comes from its
   packs (place) and the form registry (scheme, action). An ask with a
   missing or unsure slot gets one question, worded by the composer, beside
