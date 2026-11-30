@@ -5,9 +5,9 @@ Order is code, not config. What this function does is the sequence.
 
 Intent and moderation run at the same time (ADR-0003), so the turn waits only
 for the slower one. The rest follows intent. The place lookup fills each ask's
-place. Discovery searches every ask. Then settlement, the planner stage's
-first step (`planning.py`), decides which asks have what they need; only
-those go on. The planner agent and composer come after, in the orchestrator.
+place. Discovery searches every ask. Then settlement (`settlement.py`)
+decides which asks have what they need; only those go on. The planner
+agent and composer come after, in the orchestrator.
 
 Each component gets its own ``LLMProvider`` (see ``config/settings.py``), so
 intent and moderation can use different models.
@@ -49,8 +49,11 @@ from dss.core.shared.models import TextQuery, UserTurn
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
 from dss.orchestration.discovery import DiscoverProviders
-from dss.orchestration.planning import settle_each_ask, settled_asks_of
-from dss.orchestration.settlement import SettleAsks
+from dss.orchestration.settlement import (
+    SettleAsks,
+    settle_each_ask,
+    settled_asks_of,
+)
 from dss.orchestration.stage_content import (
     asks_text,
     asks_without_place,
