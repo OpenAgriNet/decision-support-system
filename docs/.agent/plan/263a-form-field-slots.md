@@ -36,7 +36,7 @@ rules out.
 
 ## The order the farmer is asked in
 
-A fixed rule, in code, in the planner stage. The planner and composer follow
+A fixed rule, in code, in settlement. The planner and composer follow
 it; they do not choose it.
 
 1. **Farmer fields init does not need**, e.g. category and description.

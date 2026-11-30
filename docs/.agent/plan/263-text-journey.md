@@ -1,7 +1,7 @@
 # #263: text journey — three stacked pieces
 
 Part of epic #261. Design: the ask-state plan (shared artifact). Stacked on
-#192 (settlement in the planner stage).
+#192 (settle each ask after discovery).
 
 ## The three pieces, in build order
 
