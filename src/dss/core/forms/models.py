@@ -181,7 +181,7 @@ _WORD_BREAK = re.compile(
 def _to_form_field(field: ActionField) -> FieldDefinition:
     return FieldDefinition(
         name=field.path,
-        label=_label_for(field.path),
+        label=label_for(field.path),
         kind=_kind_for(field),
         rules=FieldRules(
             required=True,
@@ -210,7 +210,7 @@ def _option_for(value: JsonScalar) -> Option:
     return Option(value=text, label=text)
 
 
-def _label_for(path: str) -> str:
+def label_for(path: str) -> str:
     """``"grievance.description"`` → "Grievance description". The pack has no
     titles yet."""
 
