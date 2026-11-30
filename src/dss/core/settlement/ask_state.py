@@ -4,13 +4,14 @@ Action, scheme and place are read again from the stored ask."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
 from dss.core.forms.models import FieldSource, JsonScalar
-from dss.core.intent.models import Ask
+from dss.core.intent.models import Ask, AskId, Scheme
 from dss.core.settlement.models import Resolved, Slot
 
 
@@ -79,3 +80,51 @@ def _kept_value(slot: Slot) -> JsonScalar | None:
             return value
         case _:
             return None
+
+
+@dataclass(frozen=True)
+class JoinedAsks:
+    """The turn's asks, with the open ones from the session among them, ids
+    unique in the turn."""
+
+    asks: tuple[Ask, ...]
+    # The values each ask already has for its form fields, by turn id.
+    values_by_ask: Mapping[AskId, Mapping[str, JsonScalar]]
+
+
+def join_open_asks(new_asks: Sequence[Ask], stored: Sequence[StoredAsk]) -> JoinedAsks:
+    """A new ask like an open one is that ask: it keeps the new reading and
+    goes on with the stored values. An open ask the turn does not name joins
+    after the new ones."""
+
+    unmatched = [ask for ask in stored if ask.is_open]
+    values_by_ask: dict[AskId, Mapping[str, JsonScalar]] = {}
+    for ask in new_asks:
+        match = next(
+            (open_ask for open_ask in unmatched if _is_same(ask, open_ask.ask)), None
+        )
+        if match is not None:
+            unmatched.remove(match)
+            values_by_ask[ask.id] = _values_of(match)
+    rejoined = tuple(
+        open_ask.ask.model_copy(update={"id": AskId(len(new_asks) + position)})
+        for position, open_ask in enumerate(unmatched)
+    )
+    for ask, open_ask in zip(rejoined, unmatched, strict=True):
+        values_by_ask[ask.id] = _values_of(open_ask)
+    return JoinedAsks(asks=(*new_asks, *rejoined), values_by_ask=values_by_ask)
+
+
+def _is_same(new: Ask, stored: Ask) -> bool:
+    return _identity(new) == _identity(stored)
+
+
+def _identity(ask: Ask) -> tuple[str, str | None, str | None]:
+    scheme = ask.scheme.code if isinstance(ask.scheme, Scheme) else None
+    return (ask.subject_category, scheme, ask.known_action)
+
+
+def _values_of(stored: StoredAsk) -> Mapping[str, JsonScalar]:
+    return {
+        field.name: field.value for field in stored.fields if field.value is not None
+    }

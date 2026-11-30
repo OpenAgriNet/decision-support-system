@@ -6,15 +6,17 @@ from __future__ import annotations
 from dataclasses import replace
 
 from dss.core.forms.models import ActionField, FieldSource
-from dss.core.intent.models import InteractionType, SubjectCategory
+from dss.core.intent.models import Ask, InteractionType, Scheme, SubjectCategory
 from dss.core.settlement.ask_state import (
     InputState,
     StoredAsk,
     StoredField,
+    join_open_asks,
     store_ask,
 )
 from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import Resolved, Slot
+from dss.core.shared.models import ProviderAction
 from dss.core.shared.session_state import SessionState
 from tests.support.asks import an_ask
 from tests.support.grievance_pack import PMKISAN_SUPPORT, find_action_schema
@@ -101,3 +103,65 @@ def test_a_settled_ask_or_one_with_no_form_is_not_open() -> None:
     assert not store_ask(_COMPLAINT, _FIELDS, is_settled=True).is_open
     place = Slot("place", Resolved("Pune"))
     assert not store_ask(_COMPLAINT, (place,), is_settled=False).is_open
+
+
+_PM_KISAN = Scheme(code="PM-KISAN", name="PM Kisan Samman Nidhi")
+
+
+def _kisan_complaint(ask_id: int, *, scheme: Scheme = _PM_KISAN) -> Ask:
+    return an_ask(
+        id=ask_id,
+        subject_categories=SubjectCategory.GRIEVANCE,
+        interaction_type=InteractionType.ACT,
+        action=ProviderAction.SUPPORT,
+        scheme=scheme,
+    )
+
+
+def _open(ask: Ask, **values: str) -> StoredAsk:
+    return StoredAsk(
+        ask=ask,
+        fields=tuple(
+            StoredField(name=name, value=value) for name, value in values.items()
+        ),
+        is_open=True,
+    )
+
+
+_RAIN = an_ask(
+    id=0,
+    subject_categories=SubjectCategory.WEATHER,
+    interaction_type=InteractionType.OBSERVE,
+)
+
+
+def test_a_new_ask_like_an_open_one_goes_on_with_its_values() -> None:
+    again = _kisan_complaint(0)
+
+    joined = join_open_asks((again,), (_open(_kisan_complaint(3), enrolmentId="PMK1"),))
+
+    assert joined.asks == (again,)
+    assert joined.values_by_ask == {0: {"enrolmentId": "PMK1"}}
+
+
+def test_an_open_ask_the_turn_does_not_name_joins_after_the_new_ones() -> None:
+    joined = join_open_asks((_RAIN,), (_open(_kisan_complaint(0)),))
+
+    assert [ask.id for ask in joined.asks] == [0, 1]
+    assert joined.asks[1].scheme == _PM_KISAN
+
+
+def test_an_ask_that_is_not_open_does_not_join() -> None:
+    closed = StoredAsk(ask=_kisan_complaint(0), is_open=False)
+
+    assert join_open_asks((_RAIN,), (closed,)).asks == (_RAIN,)
+
+
+def test_another_scheme_is_another_ask() -> None:
+    pmfby = Scheme(code="PMFBY", name="Fasal Bima")
+
+    joined = join_open_asks(
+        (_kisan_complaint(0, scheme=pmfby),), (_open(_kisan_complaint(0)),)
+    )
+
+    assert [ask.scheme for ask in joined.asks] == [pmfby, _PM_KISAN]
