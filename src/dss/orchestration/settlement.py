@@ -1,29 +1,41 @@
 """Settlement in a turn: which asks have what they need. `run_turn` calls it
 after discovery, beside moderation (ADR-0026). The wiring hands settlement
 the facts it needs about each ask: what the schema packs say of a place, and
-which forms the ask's category has. Settlement itself reads no pack and no
+which forms the ask's category has, and, for a client that can't show forms,
+the form's fields and who serves it. Settlement itself reads no pack and no
 registry."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from functools import partial
-from typing import assert_never
+from typing import Protocol, assert_never
 
 from dss.adapters.observability.tracing import set_current_span_attributes
-from dss.core.forms.models import FormContext
-from dss.core.intent.models import Ask, Intent, SubjectCategory
-from dss.core.provider_discovery.models import CapabilityIndex, NetworkSchemaType
+from dss.core.forms.models import ActionSchema, FormContext
+from dss.core.forms.registry import FormRegistry
+from dss.core.intent.models import Ask, Intent
+from dss.core.provider_discovery.models import (
+    CapabilityIndex,
+    DiscoveryResult,
+    NetworkSchemaType,
+    ProviderCapability,
+)
 from dss.core.provider_discovery.service import (
     CapabilityIndexSource,
     capability_types_for,
 )
 from dss.core.schema_packs.service import is_place_needed
 from dss.core.settlement import service as settlement
+from dss.core.settlement.ask_slots import frame_for
+from dss.core.settlement.asking_order import fields_init_needs
+from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     AskRequirements,
     AskSettlement,
     CannotServe,
+    Frame,
     NeedsClarification,
     Settled,
     Settlement,
@@ -32,33 +44,102 @@ from dss.core.settlement.models import (
     Unservable,
 )
 from dss.core.settlement.requirements import build_ask_requirements
-from dss.core.shared.models import TextQuery, UserTurn
+from dss.core.shared.models import ProviderAction, TextQuery, UserTurn
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
-
-# One per ask, in ask order.
-type SettleAsks = Callable[[Sequence[Ask]], tuple[AskSettlement, ...]]
+from dss.orchestration.form_offer import form_context_for
 
 
-# A category's forms.
-type FormContextLookup = Callable[[SubjectCategory], Iterable[FormContext]]
+class SettleAsks(Protocol):
+    """One per ask, in ask order."""
+
+    def __call__(
+        self,
+        asks: Sequence[Ask],
+        *,
+        discovery: DiscoveryResult,
+        accepts_forms: bool,
+    ) -> tuple[AskSettlement, ...]: ...
 
 
-def build_settle_asks(
-    index: CapabilityIndexSource, contexts_for: FormContextLookup
-) -> SettleAsks:
+def build_settle_asks(index: CapabilityIndexSource, forms: FormRegistry) -> SettleAsks:
     """Reads the index on every turn. It can refresh while the app runs."""
 
-    def settle(asks: Sequence[Ask]) -> tuple[AskSettlement, ...]:
+    def settle(
+        asks: Sequence[Ask], *, discovery: DiscoveryResult, accepts_forms: bool
+    ) -> tuple[AskSettlement, ...]:
         requirements_for = partial(
             _read_ask_requirements,
             index=index.current(),
             place_bound_types=index.place_bound_types(),
-            contexts_for=contexts_for,
+            forms=forms,
         )
-        return settlement.settle_asks(asks, requirements_for=requirements_for)
+        return tuple(
+            AskSettlement(
+                ask,
+                _settle_ask(
+                    frame_for(ask, requirements_for(ask)),
+                    # A client that shows forms gets the form, as before.
+                    text_form=None
+                    if accepts_forms
+                    else _find_text_form(ask, discovery=discovery, forms=forms),
+                ),
+            )
+            for ask in asks
+        )
 
     return settle
+
+
+@dataclass(frozen=True)
+class _TextForm:
+    """A form asked as questions: its fields, who serves it, and what its
+    init needs."""
+
+    schema: ActionSchema
+    provider: ProviderCapability
+    fields_init_needs: frozenset[str]
+
+
+def _settle_ask(frame: Frame, *, text_form: _TextForm | None) -> Settlement:
+    if text_form is None:
+        return settlement.settle(frame)
+    fields = build_field_slots(text_form.schema, provider=text_form.provider)
+    return settlement.settle(
+        Frame(slots=(*frame.slots, *fields)),
+        fields_init_needs=text_form.fields_init_needs,
+    )
+
+
+def _find_text_form(
+    ask: Ask, *, discovery: DiscoveryResult, forms: FormRegistry
+) -> _TextForm | None:
+    """None until intent's slots name one form, or when nobody serves it."""
+
+    context = form_context_for(ask)
+    schema = forms.action_schema(context) if context else None
+    provider = _best_provider_for(ask, discovery)
+    if context is None or schema is None or provider is None:
+        return None
+    return _TextForm(
+        schema=schema,
+        provider=provider,
+        fields_init_needs=fields_init_needs(forms.action_schema(_init_of(context))),
+    )
+
+
+def _best_provider_for(
+    ask: Ask, discovery: DiscoveryResult
+) -> ProviderCapability | None:
+    # Discovery ranks the sender's preferred provider first.
+    discovered = discovery.find(ask.id)
+    if discovered is None or not discovered.capabilities:
+        return None
+    return discovered.capabilities[0]
+
+
+def _init_of(context: FormContext) -> FormContext:
+    return context.model_copy(update={"action": ProviderAction.INIT.value})
 
 
 def _read_ask_requirements(
@@ -66,21 +147,27 @@ def _read_ask_requirements(
     *,
     index: CapabilityIndex,
     place_bound_types: Collection[NetworkSchemaType],
-    contexts_for: FormContextLookup,
+    forms: FormRegistry,
 ) -> AskRequirements:
     pack_types = capability_types_for(ask, index)
     return build_ask_requirements(
         ask,
         needs_place=is_place_needed(pack_types, place_bound_types),
-        forms=contexts_for(ask.subject_categories),
+        forms=forms.contexts_for(ask.subject_categories),
     )
 
 
 def settle_each_ask(
-    intent: Intent, turn: UserTurn[TextQuery], *, settle_asks: SettleAsks
+    intent: Intent,
+    turn: UserTurn[TextQuery],
+    *,
+    settle_asks: SettleAsks,
+    discovery: DiscoveryResult,
 ) -> tuple[AskSettlement, ...]:
     with trace_component(Stage.SETTLEMENT, turn.transaction_id):
-        settlements = settle_asks(intent.asks)
+        settlements = settle_asks(
+            intent.asks, discovery=discovery, accepts_forms=turn.accepts_forms
+        )
         set_current_span_attributes(**_settlement_attributes(settlements))
     return settlements
 
