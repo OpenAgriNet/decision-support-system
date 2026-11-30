@@ -569,11 +569,13 @@ def test_settle_reads_the_index_each_turn() -> None:
         interaction_type=InteractionType.OBSERVE,
     )
 
-    assert settle((rain,), **_ON_A_FORMS_CLIENT) == (AskSettlement(rain, _SETTLED),)
+    [before] = settle((rain,), **_ON_A_FORMS_CLIENT)
+    assert before.settlement == _SETTLED
 
     index._place_bound_types = frozenset({weather_pack})
 
-    assert settle((rain,), **_ON_A_FORMS_CLIENT) == (AskSettlement(rain, _NEEDS_PLACE),)
+    [after] = settle((rain,), **_ON_A_FORMS_CLIENT)
+    assert after.settlement == _NEEDS_PLACE
 
 
 def _grievance_form(scheme: str, action: str) -> ActionSchema:

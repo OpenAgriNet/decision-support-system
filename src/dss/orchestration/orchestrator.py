@@ -89,6 +89,8 @@ from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import DiscoveryResult
 from dss.core.redaction.turn import texts_of, with_texts
 from dss.core.redaction.visibility import StreamReveal, Visibility
+from dss.core.settlement.ask_state import StoredAsk, store_ask
+from dss.core.settlement.models import AskSettlement, NeedsClarification, Settlement
 from dss.core.shared.models import (
     Cause,
     Claim,
@@ -346,7 +348,12 @@ class TextPath:
         )
         async with aclosing(
             self._stream_to_farmer(
-                core_turn, redacted, translation, ctx=ctx, recorder=recorder
+                core_turn,
+                redacted,
+                translation,
+                ctx=ctx,
+                recorder=recorder,
+                session=session,
             )
         ) as events:
             async for event in events:
@@ -364,7 +371,7 @@ class TextPath:
         self._turns.opened(ctx, farmer_turn)
         return _Redacted(turn=farmer_turn, visibility=redaction.visibility)
 
-    async def _stream_to_farmer(
+    async def _stream_to_farmer(  # noqa: PLR0913
         self,
         core_turn: UserTurn[TextQuery],
         redacted: _Redacted,
@@ -372,6 +379,7 @@ class TextPath:
         *,
         ctx: TurnContext,
         recorder: TurnRecorder,
+        session: Session,
     ) -> AsyncGenerator[TurnEvent]:
         # `aclosing` each layer: closing an async generator does not reach the
         # one it reads from, and a closed screen must close every model stream.
@@ -382,6 +390,7 @@ class TextPath:
                     ctx=ctx,
                     recorder=recorder,
                     visibility=redacted.visibility,
+                    session=session,
                 )
             ) as core_events,
             aclosing(
@@ -411,9 +420,11 @@ class TextPath:
         ctx: TurnContext,
         recorder: TurnRecorder,
         visibility: Visibility,
+        session: Session,
     ) -> AsyncGenerator[CoreEvent]:
         """The pipeline on a redacted turn. It yields tags only; `visibility` is
-        for the planner's provider calls.
+        for the planner's provider calls. A turn moderation let through keeps
+        its asks in the session.
         """
 
         result = await self._understand(turn, ctx)
@@ -425,6 +436,7 @@ class TextPath:
         if not result.intent.asks:
             yield await self._no_match(turn)
             return
+        session.update_asks(_asks_to_keep(result.settlements))
 
         # The turn keeps discovery for the settled asks only, so only those get a
         # form. The rest wait on the farmer.
@@ -755,6 +767,23 @@ def _revealed(block: OutputBlock, visibility: Visibility) -> OutputBlock:
         case TextBlock() | RefusalBlock():
             return block.model_copy(update={"text": visibility.reveal(block.text)})
     return block
+
+
+def _asks_to_keep(settlements: Sequence[AskSettlement]) -> tuple[StoredAsk, ...]:
+    return tuple(
+        store_ask(
+            ask_settlement.ask,
+            ask_settlement.frame.slots,
+            asked=_asked_this_turn(ask_settlement.settlement),
+        )
+        for ask_settlement in settlements
+    )
+
+
+def _asked_this_turn(settlement: Settlement) -> frozenset[str]:
+    if isinstance(settlement, NeedsClarification):
+        return frozenset(slot.name for slot in settlement.open_slots)
+    return frozenset()
 
 
 def _nobody_serves(discovery: DiscoveryResult) -> bool:

@@ -10,6 +10,7 @@ from typing import NewType, Protocol
 import anyio
 
 from dss.core.forms.models import FormRecords
+from dss.core.settlement.ask_state import StoredAsk
 from dss.core.shared.models import TurnContext
 from dss.core.shared.session_state import SessionState
 from dss.ports.key_value_store import KeyValueStore, LockAcquireTimeoutError
@@ -56,6 +57,9 @@ class Session:
     def update_forms(self, forms: FormRecords) -> None:
         # Copied, not rebuilt: a feature writes its own section and no other.
         self._state = self._state.model_copy(update={"forms": forms})
+
+    def update_asks(self, asks: tuple[StoredAsk, ...]) -> None:
+        self._state = self._state.model_copy(update={"asks": asks})
 
     @property
     def changed(self) -> bool:

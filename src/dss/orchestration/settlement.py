@@ -75,15 +75,13 @@ def build_settle_asks(index: CapabilityIndexSource, forms: FormRegistry) -> Sett
             forms=forms,
         )
         return tuple(
-            AskSettlement(
+            _settle_ask(
                 ask,
-                _settle_ask(
-                    frame_for(ask, requirements_for(ask)),
-                    # A client that shows forms gets the form, as before.
-                    text_form=None
-                    if accepts_forms
-                    else _find_text_form(ask, discovery=discovery, forms=forms),
-                ),
+                frame_for(ask, requirements_for(ask)),
+                # A client that shows forms gets the form, as before.
+                text_form=None
+                if accepts_forms
+                else _find_text_form(ask, discovery=discovery, forms=forms),
             )
             for ask in asks
         )
@@ -101,13 +99,17 @@ class _TextForm:
     fields_init_needs: frozenset[str]
 
 
-def _settle_ask(frame: Frame, *, text_form: _TextForm | None) -> Settlement:
+def _settle_ask(
+    ask: Ask, frame: Frame, *, text_form: _TextForm | None
+) -> AskSettlement:
     if text_form is None:
-        return settlement.settle(frame)
+        return AskSettlement(ask, settlement.settle(frame), frame)
     fields = build_field_slots(text_form.schema, provider=text_form.provider)
-    return settlement.settle(
-        Frame(slots=(*frame.slots, *fields)),
-        fields_init_needs=text_form.fields_init_needs,
+    with_fields = Frame(slots=(*frame.slots, *fields))
+    return AskSettlement(
+        ask,
+        settlement.settle(with_fields, fields_init_needs=text_form.fields_init_needs),
+        with_fields,
     )
 
 

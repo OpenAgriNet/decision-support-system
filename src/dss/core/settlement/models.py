@@ -156,6 +156,8 @@ type Settlement = Settled | NeedsClarification | CannotServe
 class AskSettlement:
     ask: Ask
     settlement: Settlement
+    # Every slot the ask was settled on, open or not: the session keeps them.
+    frame: Frame = Frame(slots=())
 
     @property
     def is_settled(self) -> bool:

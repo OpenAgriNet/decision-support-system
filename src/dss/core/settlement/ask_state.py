@@ -4,7 +4,7 @@ Action, scheme and place are read again from the stored ask."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -44,15 +44,27 @@ class StoredAsk(BaseModel):
     answered: Answered | None = None
 
 
-def store_ask(ask: Ask, slots: Sequence[Slot]) -> StoredAsk:
+def store_ask(
+    ask: Ask, slots: Sequence[Slot], *, asked: Collection[str] = ()
+) -> StoredAsk:
+    """`asked`: the fields asked this turn."""
+
     return StoredAsk(
         ask=ask,
-        fields=tuple(_store_field(slot) for slot in slots if slot.field is not None),
+        fields=tuple(
+            _store_field(slot, is_asked=slot.name in asked)
+            for slot in slots
+            if slot.field is not None
+        ),
     )
 
 
-def _store_field(slot: Slot) -> StoredField:
-    return StoredField(name=slot.name, value=_kept_value(slot))
+def _store_field(slot: Slot, *, is_asked: bool) -> StoredField:
+    return StoredField(
+        name=slot.name,
+        value=_kept_value(slot),
+        input_state=InputState.ASKED if is_asked else InputState.PENDING,
+    )
 
 
 def _kept_value(slot: Slot) -> JsonScalar | None:

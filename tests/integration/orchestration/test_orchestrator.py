@@ -44,8 +44,11 @@ from dss.core.policy.models import (
     PolicyExample,
 )
 from dss.core.provider_discovery.models import DiscoveryResult
+from dss.core.settlement.ask_state import InputState
+from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     Ambiguous,
+    AskSettlement,
     AskSlot,
     CannotServe,
     Frame,
@@ -98,6 +101,7 @@ from tests.support.fakes import (
     FakePromptProvider,
     FakeSchemeCatalog,
 )
+from tests.support.grievance_pack import PMKISAN_SUPPORT, find_action_schema
 from tests.support.key_value import (
     FailingReadStore,
     FailingReleaseStore,
@@ -1158,3 +1162,58 @@ async def test_the_pick_list_follows_the_question() -> None:
     assert question.text == "Which Pune do you mean?"
     assert isinstance(choices, TextBlock)
     assert choices.text == "1. Pune, Maharashtra\n2. Pune, Telangana"
+
+
+_KISAN_FIELDS = build_field_slots(
+    find_action_schema(PMKISAN_SUPPORT), provider=build_capability(provider_id="desk")
+)
+
+
+def _asks_kisan_fields(asks, **_):
+    """Settles the one ask on PM-KISAN's form, asking its first group."""
+
+    group = tuple(
+        slot
+        for slot in _KISAN_FIELDS
+        if slot.name in {"grievance.category.code", "grievance.description"}
+    )
+    (ask,) = asks
+    return (AskSettlement(ask, NeedsClarification(group), Frame(_KISAN_FIELDS)),)
+
+
+async def test_a_text_turn_keeps_its_asks_in_the_session() -> None:
+    store = FakeKeyValueStore()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("What went wrong, and what happened?"),
+        settle_asks=_asks_kisan_fields,
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    (kept,) = _saved_state(store).asks
+    fields = {field.name: field for field in kept.fields}
+    assert fields["grievance.description"].input_state is InputState.ASKED
+    assert fields["enrolmentId"].input_state is InputState.PENDING
+    assert fields["provider.id"].value == "desk"
+
+
+async def test_a_refused_turn_keeps_no_asks() -> None:
+    store = FakeKeyValueStore()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("unused"),
+        violated="delete-command",
+        policies=(DELETE_COMMAND,),
+        settle_asks=_asks_kisan_fields,
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    assert store.set_calls == []
