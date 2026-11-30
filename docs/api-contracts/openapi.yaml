@@ -416,6 +416,14 @@ components:
               minimum: 1
               description: Caller's cap on answer length. DSS writes to fit it.
               example: 1200
+            acceptsForms:
+              type: boolean
+              default: true
+              description: |
+                False for a client that can only show text (SMS, a text-only
+                chat). The DSS then asks for a form's inputs as questions in
+                text, and sends no form.
+              example: true
 
     LanguageTag:
       type: string

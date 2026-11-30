@@ -75,6 +75,7 @@ def to_user_turn(body: schema.TurnRequest) -> UserTurn:
         history=[_history_message(m) for m in thread[:current]],
         location=_location(attributes.location),
         response_max_chars=response.max_characters if response else None,
+        accepts_forms=response.accepts_forms if response else True,
         sender_id=(body.context.sender_id or "").strip() or None,
     )
 

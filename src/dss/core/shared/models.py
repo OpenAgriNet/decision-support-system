@@ -158,6 +158,7 @@ class UserTurn[InputT: TurnInput](BaseModel):
     history: list[ConversationMessage] = Field(default_factory=list)
     location: Location | None = None
     response_max_chars: int | None = None
+    accepts_forms: bool = True
 
     def is_target_lang_within(self, broader: LanguageTag) -> bool:
         return self.target_lang.is_within(broader)
