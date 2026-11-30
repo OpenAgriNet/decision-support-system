@@ -10,13 +10,17 @@ from dss.core.intent.models import (
     Ask,
     GuessedScheme,
     InteractionType,
+    OpenAskReading,
+    OpenAskStatus,
     Scheme,
     SubjectCategory,
 )
 from dss.core.settlement.ask_state import (
+    Answered,
     InputState,
     StoredAsk,
     StoredField,
+    brief_open_asks,
     join_open_asks,
     store_ask,
 )
@@ -82,10 +86,12 @@ def test_the_otps_value_is_never_kept() -> None:
     assert _stored(stored, "challenge.response.value").value is None
 
 
-def test_a_field_starts_not_yet_asked() -> None:
+def test_a_farmer_field_starts_not_yet_asked_and_others_are_not_needed() -> None:
     stored = store_ask(_COMPLAINT, _FIELDS, is_settled=False)
 
     assert _stored(stored, "enrolmentId").input_state is InputState.PENDING
+    assert _stored(stored, "provider.id").input_state is InputState.NOT_NEEDED
+    assert _stored(stored, "scheme.code").input_state is InputState.NOT_NEEDED
 
 
 def test_the_session_keeps_its_asks_through_json() -> None:
@@ -212,3 +218,73 @@ def test_another_scheme_is_another_ask() -> None:
 
     assert [ask.scheme for ask in joined.asks] == [pmfby]
     assert len(joined.open_asks) == 1
+
+
+def _read(number: int, status: OpenAskStatus) -> OpenAskReading:
+    return OpenAskReading(number=number, status=status)
+
+
+def test_intent_says_an_open_ask_goes_on_beside_a_new_question() -> None:
+    """ "PMK1234, and will it rain?" """
+
+    joined = join_open_asks(
+        (_RAIN,),
+        (_open(_kisan_complaint(0)),),
+        readings=(_read(1, OpenAskStatus.CONTINUES),),
+    )
+
+    assert [(ask.id, ask.subject_category) for ask in joined.asks] == [
+        (0, "Weather"),
+        (1, "Grievance"),
+    ]
+
+
+def test_intent_says_an_open_ask_waits_on_a_message_with_no_ask() -> None:
+    """ "ok thanks" names nothing, but it is no reply either."""
+
+    waiting = _open(_kisan_complaint(0))
+
+    joined = join_open_asks((), (waiting,), readings=(_read(1, OpenAskStatus.WAITS),))
+
+    assert joined.asks == ()
+    assert joined.open_asks == (waiting,)
+
+
+def test_a_dropped_ask_is_closed_as_dropped() -> None:
+    joined = join_open_asks(
+        (), (_open(_kisan_complaint(0)),), readings=(_read(1, OpenAskStatus.DROPPED),)
+    )
+
+    (closed,) = joined.dropped
+    assert joined.asks == () and joined.open_asks == ()
+    assert closed.answered is Answered.DROPPED and not closed.is_open
+
+
+def test_a_reading_for_a_number_not_listed_is_ignored() -> None:
+    joined = join_open_asks(
+        (), (_open(_kisan_complaint(0)),), readings=(_read(7, OpenAskStatus.DROPPED),)
+    )
+
+    assert len(joined.asks) == 1
+
+
+def test_intent_is_told_each_open_ask_by_labels_never_values() -> None:
+    stored = store_ask(
+        _kisan_complaint(0),
+        _with_value("grievance.category.code", "G001"),
+        is_settled=False,
+        asked=("grievance.description",),
+    )
+
+    (brief,) = brief_open_asks((stored,))
+
+    assert (brief.number, brief.category, brief.scheme, brief.action) == (
+        1,
+        "Grievance",
+        "PM-KISAN",
+        "support",
+    )
+    assert brief.given == ("Grievance category code",)
+    assert brief.missing == ("Enrolment id", "Grievance description")
+    assert brief.asked == ("Grievance description",)
+    assert "G001" not in brief.model_dump_json()
