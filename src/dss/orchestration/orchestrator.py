@@ -433,10 +433,19 @@ class TextPath:
             return
 
         self._record_asks(result.intent, ctx, recorder)
+        # Before the no-match exit: a message that only drops a journey has no
+        # asks, and the drop must still be kept.
+        session.update_asks(
+            (
+                *_closed_asks_of(session.state.asks),
+                *_asks_to_keep(result.settlements),
+                *result.open_asks,
+                *result.dropped_asks,
+            )
+        )
         if not result.intent.asks:
             yield await self._no_match(turn)
             return
-        session.update_asks((*_asks_to_keep(result.settlements), *result.open_asks))
 
         # The turn keeps discovery for the settled asks only, so only those get a
         # form. The rest wait on the farmer.
@@ -780,6 +789,12 @@ def _asks_to_keep(settlements: Sequence[AskSettlement]) -> tuple[StoredAsk, ...]
         )
         for ask_settlement in settlements
     )
+
+
+def _closed_asks_of(stored: Sequence[StoredAsk]) -> tuple[StoredAsk, ...]:
+    """Kept as they are: a turn never reopens or rewrites a closed ask."""
+
+    return tuple(ask for ask in stored if not ask.is_open)
 
 
 def _asked_this_turn(settlement: Settlement) -> frozenset[str]:

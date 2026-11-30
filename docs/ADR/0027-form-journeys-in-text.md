@@ -62,13 +62,19 @@ Fields: option 1. Time limit: option 1.
 - **The session holds the turn's asks.** Each with its form fields' values
   and whether each was asked. Action, scheme and place are read again from
   the stored ask. Saved only on a turn moderation let through.
-- **An open form journey goes on** when the message names it again or names
-  no ask of its own (a bare reply). A new ask with the same category,
-  interaction, scheme and action is that ask: it keeps the new reading and
-  goes on with the stored values. When the farmer asks about something else,
-  that is answered and the journey waits in the session, untouched: asking
-  for its fields beside every other question would nag. Other asks (weather,
-  prices) are read again from the history, as before.
+- **Intent reads each open form journey.** It is told the session's open
+  asks, numbered: category, scheme, action, and which fields are given,
+  missing and asked last, by label, never by value. For each it says
+  whether the message `continues` it ('PMK1234', 'my kisan complaint'),
+  leaves it to `wait` ('full form of PMFBY', 'will it rain?') or `drops` it
+  ('forget the complaint'). A journey that continues joins the turn with its
+  stored values. One that waits stays in the session, untouched: asking for
+  its fields beside every other question would nag. One that is dropped is
+  closed as `dropped`. Code backs intent up: a new ask with the same
+  category, interaction, scheme and action is that journey, so a repeat
+  never starts a second one; and with no reading, a message with no ask of
+  its own (a bare reply) continues the journey. Other asks (weather, prices)
+  are read again from the history, as before.
 - **A session lives one hour**, was 180 seconds. One key, forms included.
 
 ## 5. Consequences
@@ -82,5 +88,7 @@ Fields: option 1. Time limit: option 1.
 - Until the farmer's reply is read into a slot (#263, the planner's `settle`
   tool), a text-only client is asked the same group each turn. No client sends
   `acceptsForms: false` yet.
-- Answered asks are kept too; marking them fulfilled, unfulfilled or errored
-  comes later (#263).
+- Closed asks are kept for the session too. An answer is `fulfilled`,
+  `unfulfilled`, `errored` or `dropped`; marking the first three comes later
+  (#263).
+- Intent's prompt grows by one short section when a journey is open.

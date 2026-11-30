@@ -32,6 +32,8 @@ from dss.core.intent.models import (
     ClassifiedAsk,
     IntentClassification,
     InteractionType,
+    OpenAskReading,
+    OpenAskStatus,
     SubjectCategory,
 )
 from dss.core.moderation.models import Outcome
@@ -44,7 +46,7 @@ from dss.core.policy.models import (
     PolicyExample,
 )
 from dss.core.provider_discovery.models import DiscoveryResult
-from dss.core.settlement.ask_state import InputState, StoredAsk
+from dss.core.settlement.ask_state import Answered, InputState, StoredAsk
 from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     Ambiguous,
@@ -1267,6 +1269,48 @@ async def test_an_open_journey_waits_in_the_session_through_another_question() -
     kept = _saved_state(store).asks
     assert complaint in kept
     assert [ask.ask.subject_category for ask in kept] == ["Market", "Grievance"]
+
+
+async def test_a_dropped_journey_is_kept_closed_in_the_session() -> None:
+    store = FakeKeyValueStore()
+    complaint = StoredAsk(
+        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE), is_open=True
+    )
+    store.values["c1:s1"] = SessionState(asks=(complaint,)).model_dump_json()
+    orch, _ = _build(
+        intent=IntentClassification(
+            open_asks=(OpenAskReading(number=1, status=OpenAskStatus.DROPPED),)
+        ),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("unused"),
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    (kept,) = _saved_state(store).asks
+    assert kept.answered is Answered.DROPPED and not kept.is_open
+
+
+async def test_an_ask_closed_on_an_earlier_turn_stays_in_the_session() -> None:
+    store = FakeKeyValueStore()
+    closed = StoredAsk(
+        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE),
+        answered=Answered.DROPPED,
+    )
+    store.values["c1:s1"] = SessionState(asks=(closed,)).model_dump_json()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("Wheat is 2,275 Rs [1]."),
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    assert closed in _saved_state(store).asks
 
 
 async def test_a_refused_turn_keeps_no_asks() -> None:

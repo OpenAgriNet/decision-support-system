@@ -20,6 +20,8 @@ from dss.core.intent.models import (
     Intent,
     IntentClassification,
     InteractionType,
+    OpenAskReading,
+    OpenAskStatus,
     PlaceSource,
     ResolvedPlace,
     Scheme,
@@ -38,7 +40,7 @@ from dss.core.policy.models import (
 from dss.core.provider_discovery.models import (
     DiscoveryResult,
 )
-from dss.core.settlement.ask_state import StoredAsk, StoredField
+from dss.core.settlement.ask_state import Answered, StoredAsk, StoredField
 from dss.core.settlement.models import (
     AskSettlement,
     AskSlot,
@@ -58,6 +60,7 @@ from dss.core.shared.models import (
 from dss.orchestration.settlement import SettleAsks, build_settle_asks
 from dss.orchestration.turn import run_turn
 from dss.ports.area_lookup import AreaMatch
+from dss.ports.prompts import PromptIdentifier
 from tests.support.asks import an_ask, numbered
 from tests.support.discovery import a_discovery, discovered
 from tests.support.fakes import FakeAreaLookup, FakePromptProvider
@@ -534,6 +537,37 @@ async def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
     (rain,) = result.intent.asks
     assert discovery.asks_seen == [(rain,)]
     assert result.open_asks == (_OPEN_COMPLAINT,)
+
+
+async def test_intent_is_told_the_open_asks_and_a_dropped_one_is_closed() -> None:
+    """ "Forget the complaint": intent reads it as dropped. Nothing is asked."""
+
+    prompts = FakePromptProvider()
+    dropped = IntentClassification(
+        open_asks=(OpenAskReading(number=1, status=OpenAskStatus.DROPPED),)
+    )
+
+    result = await run_turn(
+        _turn("forget the complaint"),
+        intent_llm=_FakeIntentLLM(dropped),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=prompts,
+        policies=[],
+        discover_providers=_FakeDiscovery(),
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settles_every_ask,
+        open_asks=(_OPEN_COMPLAINT,),
+    )
+
+    [intent_values] = [
+        values
+        for identifier, _, values in prompts.calls
+        if identifier is PromptIdentifier.INTENT
+    ]
+    assert [brief.scheme for brief in intent_values["open_asks"]] == ["PM-KISAN"]
+    assert result.intent.asks == () and result.open_asks == ()
+    (closed,) = result.dropped_asks
+    assert closed.answered is Answered.DROPPED
 
 
 async def test_only_the_settled_asks_discovery_goes_on() -> None:

@@ -31,6 +31,7 @@ from dss.core.intent.models import (
     Ask,
     Intent,
     IntentClassification,
+    OpenAskBrief,
     ResolvedPlace,
     UnresolvedPlace,
 )
@@ -44,7 +45,11 @@ from dss.core.moderation.models import (
 from dss.core.moderation.service import moderate
 from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import DiscoveryResult
-from dss.core.settlement.ask_state import StoredAsk, join_open_asks
+from dss.core.settlement.ask_state import (
+    StoredAsk,
+    brief_open_asks,
+    join_open_asks,
+)
 from dss.core.settlement.models import AskSettlement
 from dss.core.shared.models import TextQuery, UserTurn
 from dss.observability.stages import Stage
@@ -160,6 +165,8 @@ class TurnResult(BaseModel):
     discovery: DiscoveryResult
     # The session's open form journeys this turn left alone, kept as they are.
     open_asks: tuple[StoredAsk, ...] = ()
+    # Open journeys the farmer gave up this turn, closed as dropped.
+    dropped_asks: tuple[StoredAsk, ...] = ()
 
     @cached_property
     def settled_asks(self) -> tuple[Ask, ...]:
@@ -204,8 +211,9 @@ async def run_turn(  # noqa: PLR0913
     classified intent and whatever discovery found are discarded.
 
     `open_asks` are the session's form journeys still waiting on the farmer.
-    One the message names, or every one when the message names nothing (a
-    bare reply), joins the turn's asks before discovery. The rest wait.
+    Intent is told of them (labels, never values) and reads whether the
+    message goes on with each, leaves it waiting, or drops it. One that goes
+    on joins the turn's asks before discovery.
 
     Settlement runs after discovery. Only the settled asks' discovery is
     kept: an unsettled ask waits for the farmer's answer.
@@ -213,21 +221,27 @@ async def run_turn(  # noqa: PLR0913
 
     intent = Intent()
     open_asks_left: tuple[StoredAsk, ...] = ()
+    dropped_asks: tuple[StoredAsk, ...] = ()
     settlements: tuple[AskSettlement, ...] = ()
     discovery = _nothing_discovered()
     decision: ModerationDecision | None = None
 
     async def classify_then_discover() -> None:
-        nonlocal intent, open_asks_left, settlements, discovery
+        nonlocal intent, open_asks_left, dropped_asks, settlements, discovery
         classification = await _classify(
-            turn, llm=intent_llm, prompts=prompts, scheme_catalog=scheme_catalog
+            turn,
+            llm=intent_llm,
+            prompts=prompts,
+            scheme_catalog=scheme_catalog,
+            open_asks=brief_open_asks(open_asks),
         )
         read = await _resolve_places(
             classification, turn, lookup=area_lookup, nearest_max_km=nearest_max_km
         )
-        joined = join_open_asks(read.asks, open_asks)
+        joined = join_open_asks(read.asks, open_asks, readings=classification.open_asks)
         intent = read.model_copy(update={"asks": joined.asks})
         open_asks_left = joined.open_asks
+        dropped_asks = joined.dropped
         discovery_of_every_ask = await _discover(
             intent.asks,
             turn,
@@ -267,6 +281,7 @@ async def run_turn(  # noqa: PLR0913
         settlements=settlements,
         discovery=discovery,
         open_asks=open_asks_left,
+        dropped_asks=dropped_asks,
     )
 
 
@@ -276,6 +291,7 @@ async def _classify(
     llm: LLMProvider,
     prompts: PromptProvider,
     scheme_catalog: SchemeCatalog | None,
+    open_asks: Sequence[OpenAskBrief],
 ) -> IntentClassification:
     with trace_component(Stage.INTENT, turn.transaction_id) as exit_fields:
         classification = await classify_intent(
@@ -283,6 +299,7 @@ async def _classify(
             llm,
             prompts,
             scheme_catalog.schemes() if scheme_catalog is not None else (),
+            open_asks=open_asks,
         )
         exit_fields["asks"] = asks_without_place(classification.asks)
         set_current_span_content(
