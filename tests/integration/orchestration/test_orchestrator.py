@@ -1201,6 +1201,24 @@ async def test_a_text_turn_keeps_its_asks_in_the_session() -> None:
     assert fields["provider.id"].value == "desk"
 
 
+async def test_a_session_lives_one_hour() -> None:
+    """Long enough for a farmer to find an enrolment ID and come back."""
+
+    store = FakeKeyValueStore()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("What went wrong, and what happened?"),
+        settle_asks=_asks_kisan_fields,
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    assert store.ttl_seconds_by_key["c1:s1"] == 3600
+
+
 async def test_a_refused_turn_keeps_no_asks() -> None:
     store = FakeKeyValueStore()
     orch, _ = _build(

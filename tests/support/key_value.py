@@ -14,6 +14,7 @@ class FakeKeyValueStore(KeyValueStore):
     def __init__(self) -> None:
         self.values: dict[str, str] = {}
         self.set_calls: list[str] = []
+        self.ttl_seconds_by_key: dict[str, int] = {}
         self.locked_keys: list[str] = []
         # A semaphore, not anyio.Lock: the port's lock is ownerless, so another
         # task may release it.
@@ -27,6 +28,7 @@ class FakeKeyValueStore(KeyValueStore):
     async def set(self, key: str, value: str, *, ttl_seconds: int) -> None:
         self.set_calls.append(key)
         self.values[key] = value
+        self.ttl_seconds_by_key[key] = ttl_seconds
 
     @asynccontextmanager
     async def lock(
