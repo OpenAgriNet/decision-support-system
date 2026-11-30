@@ -648,6 +648,13 @@ _PROVIDER_VALUES: Mapping[str, Callable[[ProviderCapability], str]] = {
 }
 
 
+def provider_value(path: str, provider: ProviderCapability) -> str:
+    """Raises KeyError for a path no provider fills; the pack's boot check
+    keeps those out."""
+
+    return _PROVIDER_VALUES[path](provider)
+
+
 def build_action_attributes(
     schema: ActionSchema,
     provider: ProviderCapability,
@@ -689,7 +696,7 @@ def _value_for(field: ActionField, sources: _Sources) -> JsonScalar:
         case FieldSource.FIXED:
             return field.allowed_values[0]
         case FieldSource.PROVIDER:
-            return _PROVIDER_VALUES[field.path](sources.provider)
+            return provider_value(field.path, sources.provider)
         case FieldSource.FARMER:
             return sources.farmer_values[field.path]
         case FieldSource.INIT:

@@ -4,23 +4,29 @@ for them in text. Each field's source says who fills it."""
 from __future__ import annotations
 
 from dss.core.forms.models import ActionField, ActionSchema, FieldSource
+from dss.core.forms.service import provider_value
+from dss.core.provider_discovery.models import ProviderCapability
 from dss.core.settlement.models import Missing, Resolved, Slot, SlotState
 
-# Provider fields come from discovery, the OTP once init has run.
-_SOURCES_WITH_A_SLOT = frozenset({FieldSource.FIXED, FieldSource.FARMER})
 
-
-def build_field_slots(schema: ActionSchema) -> tuple[Slot, ...]:
-    """In the schema's order."""
+def build_field_slots(
+    schema: ActionSchema, *, provider: ProviderCapability
+) -> tuple[Slot, ...]:
+    """In the schema's order. `provider` is the one discovery found for the
+    ask. The OTP has no slot until init has run."""
 
     return tuple(
-        Slot(field.path, _starting_state(field), field=field)
+        Slot(field.path, _starting_state(field, provider), field=field)
         for field in schema.must_send
-        if field.source in _SOURCES_WITH_A_SLOT
+        if field.source is not FieldSource.INIT
     )
 
 
-def _starting_state(field: ActionField) -> SlotState:
-    if field.source is FieldSource.FIXED:
-        return Resolved(field.allowed_values[0])
-    return Missing()
+def _starting_state(field: ActionField, provider: ProviderCapability) -> SlotState:
+    match field.source:
+        case FieldSource.FIXED:
+            return Resolved(field.allowed_values[0])
+        case FieldSource.PROVIDER:
+            return Resolved(provider_value(field.path, provider))
+        case _:
+            return Missing()
