@@ -540,7 +540,7 @@ class TextPath:
         tool is free to call providers. The `Verdict` is how that clearance
         reaches the tool, which may be several model round-trips deep.
 
-        Plans the settled asks only. Discovery searched just those."""
+        Plans the settled asks only. The turn kept discovery for just those."""
 
         verdict = Verdict()
         verdict.set(result.decision)
