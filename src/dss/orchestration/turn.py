@@ -5,8 +5,9 @@ Order is code, not config. What this function does is the sequence.
 
 Intent and moderation run at the same time (ADR-0003), so the turn waits only
 for the slower one. The rest follows intent. The place lookup fills each ask's
-place. Settlement decides which asks have what they need. Discovery searches
-only those. The planner and composer come after, in the orchestrator.
+place. Settlement, the planner stage's first step (`planning.py`), decides
+which asks have what they need. Discovery searches only those. The planner
+agent and composer come after, in the orchestrator.
 
 Each component gets its own ``LLMProvider`` (see ``config/settings.py``), so
 intent and moderation can use different models.
@@ -17,7 +18,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import cached_property
-from typing import assert_never
 
 import anyio
 from pydantic import BaseModel, ConfigDict
@@ -44,20 +44,12 @@ from dss.core.moderation.models import (
 from dss.core.moderation.service import moderate
 from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import DiscoveryResult
-from dss.core.settlement.models import (
-    AskSettlement,
-    CannotServe,
-    NeedsClarification,
-    Settled,
-    Settlement,
-    Slot,
-    Unresolved,
-    Unservable,
-)
+from dss.core.settlement.models import AskSettlement
 from dss.core.shared.models import TextQuery, UserTurn
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
 from dss.orchestration.discovery import DiscoverProviders
+from dss.orchestration.planning import settle_each_ask, settled_asks_of
 from dss.orchestration.settlement import SettleAsks
 from dss.orchestration.stage_content import (
     asks_text,
@@ -120,53 +112,6 @@ def place_attributes(
     }
 
 
-def settlement_attributes(
-    settlements: Sequence[AskSettlement],
-) -> dict[str, str | int]:
-    """Slot names and states only, never a value: a value is the farmer's own
-    words, and `dss.` keys reach the shared database."""
-
-    waits = [
-        f"ask {ask_settlement.ask.id} "
-        f"({ask_settlement.ask.subject_category}): "
-        f"{_wait_of(ask_settlement.settlement)}"
-        for ask_settlement in settlements
-    ]
-
-    def count(kind: type[Settlement]) -> int:
-        return sum(
-            isinstance(ask_settlement.settlement, kind)
-            for ask_settlement in settlements
-        )
-
-    return {
-        "dss.settlement.settled": count(Settled),
-        "dss.settlement.needs_clarification": count(NeedsClarification),
-        "dss.settlement.cannot_serve": count(CannotServe),
-        "dss.settlement.asks": "; ".join(waits),
-    }
-
-
-def _wait_of(settlement: Settlement) -> str:
-    match settlement:
-        case Settled():
-            return "settled"
-        case NeedsClarification(open_slots=slots):
-            return ", ".join(_slot_state(slot) for slot in slots)
-        case CannotServe(slot=slot):
-            return _slot_state(slot)
-        case unknown:
-            assert_never(unknown)
-
-
-def _slot_state(slot: Slot) -> str:
-    match slot.state:
-        case Unresolved(reason=reason) | Unservable(reason=reason):
-            return f"{slot.name} {reason.value}"
-        case state:
-            return f"{slot.name} {type(state).__name__.lower()}"
-
-
 def moderation_attributes(decision: ModerationDecision) -> dict[str, str]:
     """Why moderation decided as it did, for the `moderation` span.
 
@@ -213,19 +158,11 @@ class TurnResult(BaseModel):
     def settled_asks(self) -> tuple[Ask, ...]:
         """The asks discovery and the planner work on."""
 
-        return _settled_asks(self.settlements)
+        return settled_asks_of(self.settlements)
 
     @property
     def is_every_ask_settled(self) -> bool:
         return all(ask_settlement.is_settled for ask_settlement in self.settlements)
-
-
-def _settled_asks(settlements: Sequence[AskSettlement]) -> tuple[Ask, ...]:
-    return tuple(
-        ask_settlement.ask
-        for ask_settlement in settlements
-        if ask_settlement.is_settled
-    )
 
 
 async def run_turn(  # noqa: PLR0913
@@ -274,9 +211,9 @@ async def run_turn(  # noqa: PLR0913
         intent = await _resolve_places(
             classification, turn, lookup=area_lookup, nearest_max_km=nearest_max_km
         )
-        settlements = _settle(intent, turn, settle_asks=settle_asks)
+        settlements = settle_each_ask(intent, turn, settle_asks=settle_asks)
         discovery = await _discover(
-            _settled_asks(settlements),
+            settled_asks_of(settlements),
             turn,
             discover_providers=discover_providers,
             now=now or datetime.now(UTC),
@@ -342,15 +279,6 @@ async def _resolve_places(
         )
         set_current_span_attributes(**place_attributes(classification, intent))
     return intent
-
-
-def _settle(
-    intent: Intent, turn: UserTurn[TextQuery], *, settle_asks: SettleAsks
-) -> tuple[AskSettlement, ...]:
-    with trace_component(Stage.SETTLEMENT, turn.transaction_id):
-        settlements = settle_asks(intent.asks)
-        set_current_span_attributes(**settlement_attributes(settlements))
-    return settlements
 
 
 async def _discover(
