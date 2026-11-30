@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from dss.core.forms.models import FormContext
-from dss.core.settlement.asking_order import find_next_slots_to_ask
+from dss.core.settlement.asking_order import fields_init_needs, find_next_slots_to_ask
 from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import Resolved, Slot
 from tests.support.grievance_pack import (
@@ -18,9 +18,7 @@ from tests.support.grievance_pack import (
 from tests.support.providers import build_capability
 
 _DESK = build_capability()
-_PMKISAN_INIT_NEEDS = frozenset(
-    field.path for field in find_action_schema(PMKISAN_INIT).request_fields()
-)
+_PMKISAN_INIT_NEEDS = fields_init_needs(find_action_schema(PMKISAN_INIT))
 
 
 def _slots(context: FormContext, **given: str) -> tuple[Slot, ...]:
@@ -82,5 +80,24 @@ def test_a_scheme_with_no_init_asks_every_farmer_field_at_once() -> None:
         "applicantMobile",
         "cropYear",
         "season",
+        "grievance.description",
+    ]
+
+
+def test_no_init_schema_means_init_needs_nothing() -> None:
+    assert fields_init_needs(None) == frozenset()
+
+
+def test_init_needing_a_field_the_form_does_not_have_asks_the_rest() -> None:
+    """A pack may rename a field on one side only. Nothing is named in code,
+    so the rest is still asked, and nothing fails."""
+
+    asked = find_next_slots_to_ask(
+        _slots(PMKISAN_SUPPORT), fields_init_needs=frozenset({"id"})
+    )
+
+    assert _names(asked) == [
+        "enrolmentId",
+        "grievance.category.code",
         "grievance.description",
     ]

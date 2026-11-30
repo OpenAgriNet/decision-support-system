@@ -1,13 +1,24 @@
 """The order a farmer is asked for a form's fields. Code, not the planner or
 the composer, decides it: what init does not need first, then what init
-needs (e.g. the enrolment ID), so the OTP is sent only once the rest is in."""
+needs, so the OTP is sent only once the rest is in.
+
+No field is named here. Which fields init needs comes from the scheme's init
+schema, so a renamed or missing field changes the order, never fails it."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from dss.core.forms.models import FieldSource
+from dss.core.forms.models import ActionSchema, FieldSource
 from dss.core.settlement.models import Slot
+
+
+def fields_init_needs(init_schema: ActionSchema | None) -> frozenset[str]:
+    """None for a scheme with no init: everything is asked at once."""
+
+    if init_schema is None:
+        return frozenset()
+    return frozenset(field.path for field in init_schema.request_fields())
 
 
 def find_next_slots_to_ask(
