@@ -1,4 +1,4 @@
-# #262: settlement moves to the planner stage
+# #262: settle each ask after discovery
 
 Part of epic #261 (ask state).
 
@@ -17,8 +17,9 @@ stage first, and it should run after discovery.
 
 intent → place lookup → **discover (every ask)** → **settle**
 
-- **Settle moves to the planner stage:** new `orchestration/planning.py`.
-  `turn.py` calls it after discovery.
+- **Settle runs after discovery**, still in `turn.py`, beside moderation.
+  Its step lives in `orchestration/settlement.py`. It is not in the planner;
+  the planner `settle` tool comes in #263.
 - **Discovery stays in `turn.py`.** It now searches every ask, not only the
   settled ones.
 - **The planner agent still sees only settled asks.** `run_turn` narrows
@@ -57,11 +58,11 @@ packs a second time.
 One step at a time. Each step: test first, then code, full suite green,
 review, one commit.
 
-### Step 1: move settle into `planning.py`
+### Step 1: move settle out of `turn.py`
 
 Pure move. Order unchanged. No new test.
 
-- New `src/dss/orchestration/planning.py` with `settle_each_ask(intent, turn, *, settle_asks)`
+- `src/dss/orchestration/settlement.py` gets `settle_each_ask(intent, turn, *, settle_asks)`
   (the `settlement` span) and its helpers, moved from `turn.py`:
   `settlement_attributes` (now private), `_wait_of`, `_slot_state`, `_settled_asks` (now `settled_asks_of`).
 - `turn.py` calls it where it called `_settle`.
@@ -84,8 +85,8 @@ Pure move. Order unchanged. No new test.
 
 ### Step 3: docs
 
-- `docs/ADR/0026-settlement-in-the-planner-stage.md` (proposed): settle moves
-  to the planner stage, after discovery; discovery searches every ask; the
+- `docs/ADR/0026-settle-each-ask-after-discovery.md` (proposed): settle runs
+  after discovery; discovery searches every ask; the
   planner gets only settled asks. Amends ADR-0023.
 - ADR-0023: "Amended by: ADR-0026" line.
 - `docs/DSS_ARCHITECTURE.md`: settlement paragraph.
