@@ -21,9 +21,9 @@ intent → place lookup → **discover (every ask)** → **settle**
   `turn.py` calls it after discovery.
 - **Discovery stays in `turn.py`.** It now searches every ask, not only the
   settled ones.
-- **The planner agent still sees only settled asks.** Discovery for an
-  unsettled ask is kept on the result but never reaches the planner, the form
-  offer, or the "nobody serves" reply.
+- **The planner agent still sees only settled asks.** `run_turn` narrows
+  discovery to the settled asks before it returns, so the planner, the form
+  offer and the "nobody serves" reply never see an unsettled one.
 - **The planner never gets an unsettled ask**, so `select` never sees one.
   No guard in `select` is needed.
 
@@ -37,7 +37,7 @@ today.
 - An unsettled ask now costs a provider search (a registry lookup, not a
   provider call). This drops ADR-0023's rule that an unsettled ask is never
   searched. The new ADR records it.
-- The search runs beside moderation, so turn time should not change. Step 5
+- The search runs beside moderation, so turn time should not change. Step 4
   checks it.
 
 ### Why discovery first
@@ -63,33 +63,26 @@ Pure move. Order unchanged. No new test.
 
 - New `src/dss/orchestration/planning.py` with `settle_each_ask(intent, turn, *, settle_asks)`
   (the `settlement` span) and its helpers, moved from `turn.py`:
-  `settlement_attributes`, `_wait_of`, `_slot_state`, `_settled_asks`.
+  `settlement_attributes` (now private), `_wait_of`, `_slot_state`, `_settled_asks` (now `settled_asks_of`).
 - `turn.py` calls it where it called `_settle`.
 - Existing `test_turn.py` and span tree tests stay green. Change imports only.
 
-### Step 2: discover every ask, then settle
+### Step 2: discover every ask, then settle; keep only settled asks' discovery
 
 - Tests first, changing the ones that own this rule in `test_turn.py`:
-  - `test_discovery_searches_only_settled_asks` → discovery searches every
-    ask, and settlement still marks the unsettled one.
-  - `test_a_settled_ask_keeps_its_id` → assert on `settled_asks`, not on
-    what discovery saw.
-- `turn.py`: `_discover(intent.asks, ...)`, then `settle(...)`. Docstrings
-  updated.
-- Span tree test: `discovery` span now comes before `settlement`.
+  - `test_discovery_searches_only_settled_asks` →
+    `test_discovery_searches_every_ask_before_settlement`.
+  - `test_a_settled_ask_keeps_its_id` →
+    `test_only_the_settled_asks_discovery_goes_on`.
+  - `test_nothing_settled_skips_discovery` →
+    `test_nothing_settled_leaves_no_discovery`.
+- Test first (tier 1): `DiscoveryResult.narrowed_to(ask_ids)` keeps the named
+  asks and every event.
+- `turn.py`: `_discover(intent.asks)`, then `settle_each_ask`, then narrow
+  discovery to the settled asks. `TurnResult.discovery` keeps its meaning
+  (settled asks only), so the orchestrator does not change.
 
-### Step 3: only settled asks' discovery goes downstream
-
-- Test first (tier 1): `DiscoveryResult.only(ask_ids)` keeps the named asks
-  and every event.
-- `TurnResult.settled_discovery`: discovery narrowed to the settled asks.
-- `orchestrator.py` uses `settled_discovery` for `find_forms`,
-  `_nobody_serves` and the plan call.
-- Test first (tier 3): in `test_orchestrator.py`, change the mixed test (a
-  settled ask beside a question) so the unsettled ask is discovered and
-  served, and assert the planner never gets it.
-
-### Step 4: docs
+### Step 3: docs
 
 - `docs/ADR/0026-settlement-in-the-planner-stage.md` (proposed): settle moves
   to the planner stage, after discovery; discovery searches every ask; the
@@ -98,7 +91,7 @@ Pure move. Order unchanged. No new test.
 - `docs/DSS_ARCHITECTURE.md`: settlement paragraph.
 - `CLAUDE.md` / `AGENTS.md`: settlement tech-stack line.
 
-### Step 5: speed check
+### Step 4: speed check
 
 Run the speed benchmark on `main` and on this branch, same questions. Needs
 real model keys. Watch for discovery taking longer with more asks to search.
@@ -107,8 +100,8 @@ real model keys. Watch for discovery taking longer with more asks to search.
 
 | Card says | Covered by |
 |---|---|
-| Answers stay the same | Steps 2–3: the planner, forms and replies see only settled asks, as today |
+| Answers stay the same | Step 2: the planner, forms and replies see only settled asks, as today |
 | Missing or unclear slot → one question | Unchanged path (`merge_unsettled` → composer) |
-| Settled ask → discovery and provider | Steps 2–3 |
-| No slowdown | Step 5 |
-| ADR amends ADR-0023 | Step 4 |
+| Settled ask → discovery and provider | Step 2 |
+| No slowdown | Step 4 |
+| ADR amends ADR-0023 | Step 3 |
