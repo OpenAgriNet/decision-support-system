@@ -427,7 +427,7 @@ class TextPath:
         its asks in the session.
         """
 
-        result = await self._understand(turn, ctx)
+        result = await self._understand(turn, ctx, session=session)
         if result.decision.outcome is not Outcome.PROCEED:
             yield await self._refusal(result.decision, turn)
             return
@@ -467,7 +467,7 @@ class TextPath:
                 yield event
 
     async def _understand(
-        self, turn: UserTurn[TextQuery], ctx: TurnContext
+        self, turn: UserTurn[TextQuery], ctx: TurnContext, *, session: Session
     ) -> TurnResult:
         """Intent ∥ moderation, discovery chained off intent, and the barrier.
         `run_turn` blanks intent and discovery on any non-PROCEED outcome, so a
@@ -484,6 +484,7 @@ class TextPath:
             scheme_catalog=self._scheme_catalog,
             nearest_max_km=self._nearest_max_km,
             settle_asks=self._settle_asks,
+            open_asks=session.state.asks,
         )
         self._note("moderation", ctx, result.decision.outcome.value)
         return result

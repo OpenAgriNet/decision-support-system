@@ -44,7 +44,7 @@ from dss.core.policy.models import (
     PolicyExample,
 )
 from dss.core.provider_discovery.models import DiscoveryResult
-from dss.core.settlement.ask_state import InputState
+from dss.core.settlement.ask_state import InputState, StoredAsk
 from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     Ambiguous,
@@ -1218,6 +1218,34 @@ async def test_a_session_lives_one_hour() -> None:
     await _collect(orch)
 
     assert store.ttl_seconds_by_key["c1:s1"] == 3600
+
+
+async def test_a_turn_picks_up_the_sessions_open_asks() -> None:
+    """The farmer says only "hello". The open complaint is asked again."""
+
+    store = FakeKeyValueStore()
+    complaint = an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE)
+    store.values["c1:s1"] = SessionState(
+        asks=(StoredAsk(ask=complaint, is_open=True),)
+    ).model_dump_json()
+    settled: list[tuple] = []
+
+    def settle(asks, **context):
+        settled.append(tuple(asks))
+        return _asks_kisan_fields(asks)
+
+    orch, _ = _build(
+        intent=IntentClassification(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("What went wrong, and what happened?"),
+        settle_asks=settle,
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    assert [ask.subject_category for ask in settled[0]] == ["Grievance"]
 
 
 async def test_a_refused_turn_keeps_no_asks() -> None:

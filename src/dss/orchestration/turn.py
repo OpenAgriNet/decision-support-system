@@ -44,6 +44,7 @@ from dss.core.moderation.models import (
 from dss.core.moderation.service import moderate
 from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import DiscoveryResult
+from dss.core.settlement.ask_state import StoredAsk, join_open_asks
 from dss.core.settlement.models import AskSettlement
 from dss.core.shared.models import TextQuery, UserTurn
 from dss.observability.stages import Stage
@@ -182,6 +183,7 @@ async def run_turn(  # noqa: PLR0913
     scheme_catalog: SchemeCatalog | None = None,
     nearest_max_km: float = DEFAULT_NEAREST_MAX_KM,
     now: datetime | None = None,
+    open_asks: Sequence[StoredAsk] = (),
 ) -> TurnResult:
     """Classify intent, moderate the turn, find who can answer each ask, then
     settle each one.
@@ -199,6 +201,10 @@ async def run_turn(  # noqa: PLR0913
     Moderation still gates the result: if the turn does not proceed, both the
     classified intent and whatever discovery found are discarded.
 
+    `open_asks` are the session's form journeys still waiting on the farmer.
+    They join the turn's asks before discovery, so a farmer who asks about
+    something else mid-journey is still asked for what is missing.
+
     Settlement runs after discovery. Only the settled asks' discovery is
     kept: an unsettled ask waits for the farmer's answer.
     """
@@ -213,9 +219,11 @@ async def run_turn(  # noqa: PLR0913
         classification = await _classify(
             turn, llm=intent_llm, prompts=prompts, scheme_catalog=scheme_catalog
         )
-        intent = await _resolve_places(
+        read = await _resolve_places(
             classification, turn, lookup=area_lookup, nearest_max_km=nearest_max_km
         )
+        joined = join_open_asks(read.asks, open_asks)
+        intent = read.model_copy(update={"asks": joined.asks})
         discovery_of_every_ask = await _discover(
             intent.asks,
             turn,
@@ -223,7 +231,11 @@ async def run_turn(  # noqa: PLR0913
             now=now or datetime.now(UTC),
         )
         settlements = settle_each_ask(
-            intent, turn, settle_asks=settle_asks, discovery=discovery_of_every_ask
+            intent,
+            turn,
+            settle_asks=settle_asks,
+            discovery=discovery_of_every_ask,
+            values_by_ask=joined.values_by_ask,
         )
         discovery = _discovery_of_settled_asks(discovery_of_every_ask, settlements)
 

@@ -38,6 +38,7 @@ from dss.core.policy.models import (
 from dss.core.provider_discovery.models import (
     DiscoveryResult,
 )
+from dss.core.settlement.ask_state import StoredAsk, StoredField
 from dss.core.settlement.models import (
     AskSettlement,
     AskSlot,
@@ -470,7 +471,48 @@ async def test_settlement_hears_what_discovery_found_and_if_forms_can_show() -> 
         settle_asks=settle,
     )
 
-    assert heard == [{"discovery": found, "accepts_forms": False}]
+    assert heard == [{"discovery": found, "accepts_forms": False, "values_by_ask": {}}]
+
+
+async def test_an_open_ask_from_the_session_joins_the_turn() -> None:
+    """A farmer asks about rain mid-journey. The complaint is still open, so
+    it is searched and settled too, with the values it already has."""
+
+    complaint = an_ask(
+        id=4,
+        subject_categories=SubjectCategory.GRIEVANCE,
+        interaction_type=InteractionType.ACT,
+        action=ProviderAction.SUPPORT,
+        scheme=Scheme(code="PM-KISAN", name="PM Kisan Samman Nidhi"),
+    )
+    open_ask = StoredAsk(
+        ask=complaint,
+        fields=(StoredField(name="enrolmentId", value="PMK1"),),
+        is_open=True,
+    )
+    discovery = _FakeDiscovery()
+    heard: list[dict[str, object]] = []
+
+    def settle(asks: Sequence[Ask], **context: object) -> tuple[AskSettlement, ...]:
+        heard.append(context)
+        return settles_every_ask(asks)
+
+    result = await run_turn(
+        _turn("will it rain?"),
+        intent_llm=_FakeIntentLLM(IntentClassification(asks=(_RAIN,))),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=FakePromptProvider(),
+        policies=[],
+        discover_providers=discovery,
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settle,
+        open_asks=(open_ask,),
+    )
+
+    rain, joined = result.intent.asks
+    assert joined.id == 1 and joined.scheme == complaint.scheme
+    assert discovery.asks_seen == [(rain, joined)]
+    assert heard[0]["values_by_ask"] == {1: {"enrolmentId": "PMK1"}}
 
 
 async def test_only_the_settled_asks_discovery_goes_on() -> None:
@@ -543,7 +585,11 @@ async def test_moderation_reject_blanks_the_settlements() -> None:
     assert result.settlements == ()
 
 
-_ON_A_FORMS_CLIENT = {"discovery": a_discovery(), "accepts_forms": True}
+_ON_A_FORMS_CLIENT = {
+    "discovery": a_discovery(),
+    "accepts_forms": True,
+    "values_by_ask": {},
+}
 
 
 class _FakeIndex:
@@ -624,8 +670,12 @@ def test_a_forms_fields_are_slots_only_for_a_client_that_cannot_show_it() -> Non
     )
     discovery = a_discovery(discovered(complaint, capabilities=(CAPABILITY,)))
 
-    [on_text] = settle((complaint,), discovery=discovery, accepts_forms=False)
-    [on_forms] = settle((complaint,), discovery=discovery, accepts_forms=True)
+    [on_text] = settle(
+        (complaint,), discovery=discovery, accepts_forms=False, values_by_ask={}
+    )
+    [on_forms] = settle(
+        (complaint,), discovery=discovery, accepts_forms=True, values_by_ask={}
+    )
 
     assert [slot.name for slot in on_text.settlement.open_slots] == [
         "grievance.category.code",

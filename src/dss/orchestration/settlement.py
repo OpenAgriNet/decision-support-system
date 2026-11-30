@@ -7,15 +7,15 @@ registry."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Protocol, assert_never
 
 from dss.adapters.observability.tracing import set_current_span_attributes
-from dss.core.forms.models import ActionSchema, FormContext
+from dss.core.forms.models import ActionSchema, FormContext, JsonScalar
 from dss.core.forms.registry import FormRegistry
-from dss.core.intent.models import Ask, Intent
+from dss.core.intent.models import Ask, AskId, Intent
 from dss.core.provider_discovery.models import (
     CapabilityIndex,
     DiscoveryResult,
@@ -59,6 +59,7 @@ class SettleAsks(Protocol):
         *,
         discovery: DiscoveryResult,
         accepts_forms: bool,
+        values_by_ask: Mapping[AskId, Mapping[str, JsonScalar]],
     ) -> tuple[AskSettlement, ...]: ...
 
 
@@ -66,7 +67,11 @@ def build_settle_asks(index: CapabilityIndexSource, forms: FormRegistry) -> Sett
     """Reads the index on every turn. It can refresh while the app runs."""
 
     def settle(
-        asks: Sequence[Ask], *, discovery: DiscoveryResult, accepts_forms: bool
+        asks: Sequence[Ask],
+        *,
+        discovery: DiscoveryResult,
+        accepts_forms: bool,
+        values_by_ask: Mapping[AskId, Mapping[str, JsonScalar]],
     ) -> tuple[AskSettlement, ...]:
         requirements_for = partial(
             _read_ask_requirements,
@@ -82,6 +87,7 @@ def build_settle_asks(index: CapabilityIndexSource, forms: FormRegistry) -> Sett
                 text_form=None
                 if accepts_forms
                 else _find_text_form(ask, discovery=discovery, forms=forms),
+                values=values_by_ask.get(ask.id, {}),
             )
             for ask in asks
         )
@@ -100,11 +106,19 @@ class _TextForm:
 
 
 def _settle_ask(
-    ask: Ask, frame: Frame, *, text_form: _TextForm | None
+    ask: Ask,
+    frame: Frame,
+    *,
+    text_form: _TextForm | None,
+    values: Mapping[str, JsonScalar],
 ) -> AskSettlement:
+    """`values`: what the farmer gave on earlier turns."""
+
     if text_form is None:
         return AskSettlement(ask, settlement.settle(frame), frame)
-    fields = build_field_slots(text_form.schema, provider=text_form.provider)
+    fields = build_field_slots(
+        text_form.schema, provider=text_form.provider, values=values
+    )
     with_fields = Frame(slots=(*frame.slots, *fields))
     return AskSettlement(
         ask,
@@ -165,10 +179,14 @@ def settle_each_ask(
     *,
     settle_asks: SettleAsks,
     discovery: DiscoveryResult,
+    values_by_ask: Mapping[AskId, Mapping[str, JsonScalar]],
 ) -> tuple[AskSettlement, ...]:
     with trace_component(Stage.SETTLEMENT, turn.transaction_id):
         settlements = settle_asks(
-            intent.asks, discovery=discovery, accepts_forms=turn.accepts_forms
+            intent.asks,
+            discovery=discovery,
+            accepts_forms=turn.accepts_forms,
+            values_by_ask=values_by_ask,
         )
         set_current_span_attributes(**_settlement_attributes(settlements))
     return settlements
