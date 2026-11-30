@@ -158,7 +158,7 @@ def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
     joined = join_open_asks((_RAIN,), (waiting,))
 
     assert joined.asks == (_RAIN,)
-    assert joined.waiting == (waiting,)
+    assert joined.open_asks == (waiting,)
 
 
 def test_a_message_with_no_ask_of_its_own_goes_on_with_the_open_ask() -> None:
@@ -168,7 +168,7 @@ def test_a_message_with_no_ask_of_its_own_goes_on_with_the_open_ask() -> None:
 
     assert [(ask.id, ask.scheme) for ask in joined.asks] == [(0, _PM_KISAN)]
     assert joined.values_by_ask == {0: {"enrolmentId": "PMK1"}}
-    assert joined.waiting == ()
+    assert joined.open_asks == ()
 
 
 def test_a_question_about_the_scheme_is_not_the_complaint() -> None:
@@ -184,7 +184,7 @@ def test_a_question_about_the_scheme_is_not_the_complaint() -> None:
     joined = join_open_asks((question,), (_open(_kisan_complaint(0)),))
 
     assert joined.asks == (question,)
-    assert len(joined.waiting) == 1
+    assert len(joined.open_asks) == 1
 
 
 def test_a_guessed_scheme_is_the_same_scheme() -> None:
@@ -194,7 +194,7 @@ def test_a_guessed_scheme_is_the_same_scheme() -> None:
 
     joined = join_open_asks((guessed,), (_open(_kisan_complaint(0)),))
 
-    assert joined.waiting == ()
+    assert joined.open_asks == ()
 
 
 def test_an_ask_that_is_not_open_does_not_join() -> None:
@@ -211,4 +211,4 @@ def test_another_scheme_is_another_ask() -> None:
     )
 
     assert [ask.scheme for ask in joined.asks] == [pmfby]
-    assert len(joined.waiting) == 1
+    assert len(joined.open_asks) == 1

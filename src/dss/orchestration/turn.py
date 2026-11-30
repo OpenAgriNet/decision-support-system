@@ -159,7 +159,7 @@ class TurnResult(BaseModel):
     # on the farmer, so nothing after this sees them.
     discovery: DiscoveryResult
     # The session's open form journeys this turn left alone, kept as they are.
-    waiting_asks: tuple[StoredAsk, ...] = ()
+    open_asks: tuple[StoredAsk, ...] = ()
 
     @cached_property
     def settled_asks(self) -> tuple[Ask, ...]:
@@ -212,13 +212,13 @@ async def run_turn(  # noqa: PLR0913
     """
 
     intent = Intent()
-    waiting_asks: tuple[StoredAsk, ...] = ()
+    open_asks_left: tuple[StoredAsk, ...] = ()
     settlements: tuple[AskSettlement, ...] = ()
     discovery = _nothing_discovered()
     decision: ModerationDecision | None = None
 
     async def classify_then_discover() -> None:
-        nonlocal intent, waiting_asks, settlements, discovery
+        nonlocal intent, open_asks_left, settlements, discovery
         classification = await _classify(
             turn, llm=intent_llm, prompts=prompts, scheme_catalog=scheme_catalog
         )
@@ -227,7 +227,7 @@ async def run_turn(  # noqa: PLR0913
         )
         joined = join_open_asks(read.asks, open_asks)
         intent = read.model_copy(update={"asks": joined.asks})
-        waiting_asks = joined.waiting
+        open_asks_left = joined.open_asks
         discovery_of_every_ask = await _discover(
             intent.asks,
             turn,
@@ -266,7 +266,7 @@ async def run_turn(  # noqa: PLR0913
         decision=decision,
         settlements=settlements,
         discovery=discovery,
-        waiting_asks=waiting_asks,
+        open_asks=open_asks_left,
     )
 
 

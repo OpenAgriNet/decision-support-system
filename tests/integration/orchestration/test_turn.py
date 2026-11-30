@@ -533,7 +533,7 @@ async def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
 
     (rain,) = result.intent.asks
     assert discovery.asks_seen == [(rain,)]
-    assert result.waiting_asks == (_OPEN_COMPLAINT,)
+    assert result.open_asks == (_OPEN_COMPLAINT,)
 
 
 async def test_only_the_settled_asks_discovery_goes_on() -> None:

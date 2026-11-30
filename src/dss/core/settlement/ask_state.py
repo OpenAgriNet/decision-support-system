@@ -97,7 +97,7 @@ class JoinedAsks:
     # The values each ask already has for its form fields, by turn id.
     values_by_ask: Mapping[AskId, Mapping[str, JsonScalar]]
     # Open asks this turn leaves alone. Kept as they are, for a later turn.
-    waiting: tuple[StoredAsk, ...]
+    open_asks: tuple[StoredAsk, ...]
 
 
 def join_open_asks(new_asks: Sequence[Ask], stored: Sequence[StoredAsk]) -> JoinedAsks:
@@ -106,10 +106,10 @@ def join_open_asks(new_asks: Sequence[Ask], stored: Sequence[StoredAsk]) -> Join
     open ask. Otherwise the open asks wait: asking for their fields beside an
     unrelated question would nag."""
 
-    open_asks = [ask for ask in stored if ask.is_open]
+    stored_open = [ask for ask in stored if ask.is_open]
     if not new_asks:
-        return _go_on_with(open_asks)
-    matches = {ask.id: _find_same(ask, open_asks) for ask in new_asks}
+        return _go_on_with(stored_open)
+    matches = {ask.id: _find_same(ask, stored_open) for ask in new_asks}
     named = [match for match in matches.values() if match is not None]
     return JoinedAsks(
         asks=tuple(new_asks),
@@ -118,30 +118,30 @@ def join_open_asks(new_asks: Sequence[Ask], stored: Sequence[StoredAsk]) -> Join
             for ask_id, match in matches.items()
             if match is not None
         },
-        waiting=tuple(ask for ask in open_asks if ask not in named),
+        open_asks=tuple(ask for ask in stored_open if ask not in named),
     )
 
 
-def _go_on_with(open_asks: Sequence[StoredAsk]) -> JoinedAsks:
+def _go_on_with(stored_open: Sequence[StoredAsk]) -> JoinedAsks:
     asks = tuple(
         open_ask.ask.model_copy(update={"id": AskId(position)})
-        for position, open_ask in enumerate(open_asks)
+        for position, open_ask in enumerate(stored_open)
     )
     return JoinedAsks(
         asks=asks,
         values_by_ask={
             ask.id: _values_of(open_ask)
-            for ask, open_ask in zip(asks, open_asks, strict=True)
+            for ask, open_ask in zip(asks, stored_open, strict=True)
         },
-        waiting=(),
+        open_asks=(),
     )
 
 
-def _find_same(ask: Ask, open_asks: Sequence[StoredAsk]) -> StoredAsk | None:
+def _find_same(ask: Ask, stored_open: Sequence[StoredAsk]) -> StoredAsk | None:
     return next(
         (
             open_ask
-            for open_ask in open_asks
+            for open_ask in stored_open
             if _identity(open_ask.ask) == _identity(ask)
         ),
         None,
