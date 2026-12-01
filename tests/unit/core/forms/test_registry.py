@@ -128,6 +128,18 @@ def test_the_init_form_asks_only_for_what_waits_for_init() -> None:
     assert otp.rules.pattern == "^[0-9]{4}$"
 
 
+def test_a_date_the_pack_types_is_a_date_field() -> None:
+    """`case.filedOn` reaches its date only through `allOf: [$ref]`."""
+    registry = build_form_registry([build_grievance_pack()])
+
+    form = registry.find(PMKISAN_STATUS)
+
+    assert form is not None
+    filed_on = form.field("case.filedOn")
+    assert filed_on is not None
+    assert filed_on.kind is FieldKind.DATE
+
+
 def test_a_scheme_with_no_init_has_no_init_form() -> None:
     registry = build_form_registry([build_grievance_pack()])
 

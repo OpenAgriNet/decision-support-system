@@ -343,6 +343,12 @@ _GRIEVANCE_FORM = FormDefinition(
                 options=(Option(value="Kharif", label="Kharif"),),
             ),
         ),
+        FieldDefinition(
+            name="complaintDate",
+            label="Complaint date",
+            kind=FieldKind.DATE,
+            rules=FieldRules(required=True, pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+        ),
     ),
 )
 
@@ -374,6 +380,7 @@ def test_a_form_block_is_a_form_item_with_flat_fields(ctx):
         "options": [],
     }
     assert item["fields"][1]["options"] == [{"value": "Kharif", "label": "Kharif"}]
+    assert item["fields"][2]["kind"] == "date"
 
 
 def test_a_form_block_lists_the_buttons_offered_beside_submit(ctx):

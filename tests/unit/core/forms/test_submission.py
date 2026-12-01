@@ -20,6 +20,7 @@ from dss.core.forms.service import (
 )
 from tests.support.grievance_pack import (
     PMFBY_SUPPORT,
+    PMKISAN_STATUS,
     build_grievance_forms,
 )
 
@@ -176,3 +177,14 @@ def test_the_free_text_of_a_submission_is_its_unmarked_typed_fields() -> None:
 
     # Marked PII: the enrolment id, phone and description. A select: the season.
     assert free_text_of(valid) == (_PMFBY_VALUES["cropYear"],)
+
+
+def test_a_date_is_not_free_text() -> None:
+    values = {"enrolmentId": "AB12345678", "case.filedOn": "2026-11-20"}
+    valid = validate_submission(
+        _submission(values, context=PMKISAN_STATUS), build_grievance_forms()
+    )
+    assert isinstance(valid, ValidSubmission)
+
+    # The enrolment id is marked PII, and a date is not typed free text.
+    assert free_text_of(valid) == ()

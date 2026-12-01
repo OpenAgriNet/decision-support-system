@@ -247,6 +247,7 @@ def _read_field(path: str, definition: dict) -> ActionField:
         min_length=definition.get("minLength"),
         max_length=definition.get("maxLength"),
         pii_class=definition.get(_PII_MARK, {}).get("class"),
+        format=definition.get("format"),
     )
 
 
@@ -390,7 +391,8 @@ def _first_broken_rule(field: FieldDefinition, value: str | None) -> FieldError 
     )
 
 
-# Select values are the pack's own options: nothing in them to moderate.
+# Select values are the pack's own options, and a date is digits and dashes:
+# nothing in either to moderate.
 _TYPED_KINDS = frozenset({FieldKind.TEXT, FieldKind.TEXTAREA})
 
 
