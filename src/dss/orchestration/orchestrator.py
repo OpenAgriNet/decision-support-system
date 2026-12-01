@@ -493,7 +493,7 @@ class TextPath:
             scheme_catalog=self._scheme_catalog,
             nearest_max_km=self._nearest_max_km,
             settle_asks=self._settle_asks,
-            open_asks=session.state.asks,
+            session_asks=session.state.asks,
         )
         self._note("moderation", ctx, result.decision.outcome.value)
         return result

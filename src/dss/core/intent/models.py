@@ -298,7 +298,7 @@ class IntentClassification(BaseModel):
 
     asks: tuple[ClassifiedAsk, ...] = ()
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
-    open_asks: tuple[OpenAskReading, ...] = ()
+    open_ask_readings: tuple[OpenAskReading, ...] = ()
 
 
 class OpenAskBrief(BaseModel):

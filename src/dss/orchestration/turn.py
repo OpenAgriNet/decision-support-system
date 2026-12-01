@@ -192,7 +192,7 @@ async def run_turn(  # noqa: PLR0913
     scheme_catalog: SchemeCatalog | None = None,
     nearest_max_km: float = DEFAULT_NEAREST_MAX_KM,
     now: datetime | None = None,
-    open_asks: Sequence[StoredAsk] = (),
+    session_asks: Sequence[StoredAsk] = (),
 ) -> TurnResult:
     """Classify intent, moderate the turn, find who can answer each ask, then
     settle each one.
@@ -210,7 +210,8 @@ async def run_turn(  # noqa: PLR0913
     Moderation still gates the result: if the turn does not proceed, both the
     classified intent and whatever discovery found are discarded.
 
-    `open_asks` are the session's form journeys still waiting on the farmer.
+    `session_asks` are every ask the session holds; the open form journeys
+    among them are still waiting on the farmer.
     Intent is told of them (labels, never values) and reads whether the
     message goes on with each, leaves it waiting, or drops it. One that goes
     on joins the turn's asks before discovery.
@@ -233,12 +234,14 @@ async def run_turn(  # noqa: PLR0913
             llm=intent_llm,
             prompts=prompts,
             scheme_catalog=scheme_catalog,
-            open_asks=brief_open_asks(open_asks),
+            open_asks=brief_open_asks(session_asks),
         )
         read = await _resolve_places(
             classification, turn, lookup=area_lookup, nearest_max_km=nearest_max_km
         )
-        joined = join_open_asks(read.asks, open_asks, readings=classification.open_asks)
+        joined = join_open_asks(
+            read.asks, session_asks, readings=classification.open_ask_readings
+        )
         intent = read.model_copy(update={"asks": joined.asks})
         open_asks_left = joined.open_asks
         dropped_asks = joined.dropped

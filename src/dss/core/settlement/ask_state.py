@@ -30,7 +30,12 @@ class InputState(StrEnum):
     NOT_NEEDED = "not_needed"  # not the farmer's to give
 
 
-class Answered(StrEnum):
+class AskStatus(StrEnum):
+    """Where an ask is. One field, so no stored ask can be open and answered
+    at once."""
+
+    OPEN = "open"  # a form journey waiting on the farmer
+    SETTLED = "settled"  # nothing missing; the provider has not answered yet
     FULFILLED = "fulfilled"
     UNFULFILLED = "unfulfilled"
     ERRORED = "errored"
@@ -51,10 +56,13 @@ class StoredAsk(BaseModel):
 
     ask: Ask
     fields: tuple[StoredField, ...] = ()
-    # A form journey still waiting on the farmer: picked up again next turn.
-    is_open: bool = False
-    # None until the provider has answered.
-    answered: Answered | None = None
+    status: AskStatus = AskStatus.SETTLED
+
+    @property
+    def is_open(self) -> bool:
+        """Picked up again on a later turn."""
+
+        return self.status is AskStatus.OPEN
 
 
 def store_ask(
@@ -71,7 +79,12 @@ def store_ask(
         for slot in slots
         if slot.field is not None
     )
-    return StoredAsk(ask=ask, fields=fields, is_open=bool(fields) and not is_settled)
+    is_open = bool(fields) and not is_settled
+    return StoredAsk(
+        ask=ask,
+        fields=fields,
+        status=AskStatus.OPEN if is_open else AskStatus.SETTLED,
+    )
 
 
 def _store_field(slot: Slot, *, is_asked: bool) -> StoredField:
@@ -187,7 +200,7 @@ def _status_of(
 
 
 def _closed_as_dropped(open_ask: StoredAsk) -> StoredAsk:
-    return open_ask.model_copy(update={"is_open": False, "answered": Answered.DROPPED})
+    return open_ask.model_copy(update={"status": AskStatus.DROPPED})
 
 
 def brief_open_asks(stored: Sequence[StoredAsk]) -> tuple[OpenAskBrief, ...]:

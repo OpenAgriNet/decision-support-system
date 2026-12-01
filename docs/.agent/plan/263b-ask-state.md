@@ -33,7 +33,7 @@ So B adds a section, not a store.
   not added twice.
 - **Open asks stay** until they are fulfilled or the session's hour runs out.
   Several can be open at once.
-- **Answered asks are saved too**, with `answered` set.
+- **Answered asks are saved too**, with their `status`.
 - **Every value is saved as soon as we have it**: from intent, the schema,
   discovery, and (from C) the farmer. Except the OTP: its value is never
   stored; the slot is saved as asked or done.
@@ -51,7 +51,7 @@ SessionState.asks: [StoredAsk]
 StoredAsk
   ask            # the Ask
   slots: [Slot]  # name, state (with its value), field, user_input_state
-  answered: fulfilled | unfulfilled | errored | None
+  status: open | settled | fulfilled | unfulfilled | errored | dropped
 
 user_input_state: asked | pending | NA
   asked   = the question went out; we wait for it
@@ -63,7 +63,7 @@ user_input_state: asked | pending | NA
 
 Each step: test first, then code, full suite green, review, one commit.
 
-1. **The models** (tier 1). `StoredAsk`, `user_input_state`, `answered`;
+1. **The models** (tier 1). `StoredAsk`, `user_input_state`, `status`;
    `SessionState.asks`. A JSON round trip keeps every slot state and value,
    and never the OTP's value.
 2. **Save and load on a text turn** (tier 3, real Redis via
@@ -79,4 +79,4 @@ Each step: test first, then code, full suite green, review, one commit.
 
 ## Not in B
 
-Reading the farmer's reply into a slot (C). Marking `answered` (E).
+Reading the farmer's reply into a slot (C). Marking fulfilled, unfulfilled or errored (E).

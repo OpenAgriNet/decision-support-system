@@ -16,7 +16,7 @@ from dss.core.intent.models import (
     SubjectCategory,
 )
 from dss.core.settlement.ask_state import (
-    Answered,
+    AskStatus,
     InputState,
     StoredAsk,
     StoredField,
@@ -136,7 +136,7 @@ def _open(ask: Ask, **values: str) -> StoredAsk:
         fields=tuple(
             StoredField(name=name, value=value) for name, value in values.items()
         ),
-        is_open=True,
+        status=AskStatus.OPEN,
     )
 
 
@@ -204,7 +204,7 @@ def test_a_guessed_scheme_is_the_same_scheme() -> None:
 
 
 def test_an_ask_that_is_not_open_does_not_join() -> None:
-    closed = StoredAsk(ask=_kisan_complaint(0), is_open=False)
+    closed = StoredAsk(ask=_kisan_complaint(0), status=AskStatus.SETTLED)
 
     assert join_open_asks((), (closed,)).asks == ()
 
@@ -257,7 +257,7 @@ def test_a_dropped_ask_is_closed_as_dropped() -> None:
 
     (closed,) = joined.dropped
     assert joined.asks == () and joined.open_asks == ()
-    assert closed.answered is Answered.DROPPED and not closed.is_open
+    assert closed.status is AskStatus.DROPPED and not closed.is_open
 
 
 def test_a_reading_for_a_number_not_listed_is_ignored() -> None:

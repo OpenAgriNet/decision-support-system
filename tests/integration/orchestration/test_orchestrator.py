@@ -46,7 +46,7 @@ from dss.core.policy.models import (
     PolicyExample,
 )
 from dss.core.provider_discovery.models import DiscoveryResult
-from dss.core.settlement.ask_state import Answered, InputState, StoredAsk
+from dss.core.settlement.ask_state import AskStatus, InputState, StoredAsk
 from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     Ambiguous,
@@ -1228,7 +1228,7 @@ async def test_a_turn_picks_up_the_sessions_open_asks() -> None:
     store = FakeKeyValueStore()
     complaint = an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE)
     store.values["c1:s1"] = SessionState(
-        asks=(StoredAsk(ask=complaint, is_open=True),)
+        asks=(StoredAsk(ask=complaint, status=AskStatus.OPEN),)
     ).model_dump_json()
     settled: list[tuple] = []
 
@@ -1253,7 +1253,8 @@ async def test_a_turn_picks_up_the_sessions_open_asks() -> None:
 async def test_an_open_journey_waits_in_the_session_through_another_question() -> None:
     store = FakeKeyValueStore()
     complaint = StoredAsk(
-        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE), is_open=True
+        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE),
+        status=AskStatus.OPEN,
     )
     store.values["c1:s1"] = SessionState(asks=(complaint,)).model_dump_json()
     orch, _ = _build(
@@ -1274,12 +1275,13 @@ async def test_an_open_journey_waits_in_the_session_through_another_question() -
 async def test_a_dropped_journey_is_kept_closed_in_the_session() -> None:
     store = FakeKeyValueStore()
     complaint = StoredAsk(
-        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE), is_open=True
+        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE),
+        status=AskStatus.OPEN,
     )
     store.values["c1:s1"] = SessionState(asks=(complaint,)).model_dump_json()
     orch, _ = _build(
         intent=IntentClassification(
-            open_asks=(OpenAskReading(number=1, status=OpenAskStatus.DROPPED),)
+            open_ask_readings=(OpenAskReading(number=1, status=OpenAskStatus.DROPPED),)
         ),
         discovery=_served_discovery(),
         plan=_FakePlan(_ANSWERED_EVIDENCE),
@@ -1290,14 +1292,14 @@ async def test_a_dropped_journey_is_kept_closed_in_the_session() -> None:
     await _collect(orch)
 
     (kept,) = _saved_state(store).asks
-    assert kept.answered is Answered.DROPPED and not kept.is_open
+    assert kept.status is AskStatus.DROPPED and not kept.is_open
 
 
 async def test_an_ask_closed_on_an_earlier_turn_stays_in_the_session() -> None:
     store = FakeKeyValueStore()
     closed = StoredAsk(
         ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE),
-        answered=Answered.DROPPED,
+        status=AskStatus.DROPPED,
     )
     store.values["c1:s1"] = SessionState(asks=(closed,)).model_dump_json()
     orch, _ = _build(

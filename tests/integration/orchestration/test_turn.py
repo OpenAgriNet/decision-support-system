@@ -40,7 +40,7 @@ from dss.core.policy.models import (
 from dss.core.provider_discovery.models import (
     DiscoveryResult,
 )
-from dss.core.settlement.ask_state import Answered, StoredAsk, StoredField
+from dss.core.settlement.ask_state import AskStatus, StoredAsk, StoredField
 from dss.core.settlement.models import (
     AskSettlement,
     AskSlot,
@@ -486,7 +486,7 @@ _OPEN_COMPLAINT = StoredAsk(
         scheme=Scheme(code="PM-KISAN", name="PM Kisan Samman Nidhi"),
     ),
     fields=(StoredField(name="enrolmentId", value="PMK1"),),
-    is_open=True,
+    status=AskStatus.OPEN,
 )
 
 
@@ -510,7 +510,7 @@ async def test_a_reply_goes_on_with_the_sessions_open_ask() -> None:
         discover_providers=discovery,
         area_lookup=FakeAreaLookup(),
         settle_asks=settle,
-        open_asks=(_OPEN_COMPLAINT,),
+        session_asks=(_OPEN_COMPLAINT,),
     )
 
     (complaint,) = result.intent.asks
@@ -531,7 +531,7 @@ async def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
         discover_providers=discovery,
         area_lookup=FakeAreaLookup(),
         settle_asks=settles_every_ask,
-        open_asks=(_OPEN_COMPLAINT,),
+        session_asks=(_OPEN_COMPLAINT,),
     )
 
     (rain,) = result.intent.asks
@@ -544,7 +544,7 @@ async def test_intent_is_told_the_open_asks_and_a_dropped_one_is_closed() -> Non
 
     prompts = FakePromptProvider()
     dropped = IntentClassification(
-        open_asks=(OpenAskReading(number=1, status=OpenAskStatus.DROPPED),)
+        open_ask_readings=(OpenAskReading(number=1, status=OpenAskStatus.DROPPED),)
     )
 
     result = await run_turn(
@@ -556,7 +556,7 @@ async def test_intent_is_told_the_open_asks_and_a_dropped_one_is_closed() -> Non
         discover_providers=_FakeDiscovery(),
         area_lookup=FakeAreaLookup(),
         settle_asks=settles_every_ask,
-        open_asks=(_OPEN_COMPLAINT,),
+        session_asks=(_OPEN_COMPLAINT,),
     )
 
     [intent_values] = [
@@ -567,7 +567,7 @@ async def test_intent_is_told_the_open_asks_and_a_dropped_one_is_closed() -> Non
     assert [brief.scheme for brief in intent_values["open_asks"]] == ["PM-KISAN"]
     assert result.intent.asks == () and result.open_asks == ()
     (closed,) = result.dropped_asks
-    assert closed.answered is Answered.DROPPED
+    assert closed.status is AskStatus.DROPPED
 
 
 async def test_only_the_settled_asks_discovery_goes_on() -> None:
