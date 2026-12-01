@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from dss.adapters.observability.tracing import TurnRecorder
-from dss.core.forms.models import FlowEnding, FormRecords
+from dss.core.forms.models import FlowEnding
 from dss.core.intent.models import Ask, AskId
 from dss.core.provider_discovery.models import DiscoveredAnswer
 from dss.core.redaction.visibility import Visibility
@@ -22,8 +22,6 @@ from dss.orchestration.turn import TurnResult
 class TextFiling:
     # The provider's answer to each form filed, for the composer.
     filed: tuple[tuple[Ask, DiscoveredAnswer], ...]
-    # The session's form records to save.
-    records: FormRecords
     # Asks whose init went out, each now asking the farmer for the OTP.
     awaiting_init: tuple[AskSettlement, ...] = ()
     # Set when a form could not be filed: the turn ends with it.
@@ -52,4 +50,4 @@ class FileTextForms(Protocol):
         session: Session,
         visibility: Visibility,
     ) -> TextFiling:
-        """Reads the session; saving what it returns is the caller's."""
+        """Saves each form record change to the session as it makes it."""

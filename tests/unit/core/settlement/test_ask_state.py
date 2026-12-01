@@ -27,7 +27,7 @@ from dss.core.settlement.ask_state import (
     store_ask,
 )
 from dss.core.settlement.field_slots import build_field_slots
-from dss.core.settlement.models import Resolved, Slot
+from dss.core.settlement.models import Missing, Resolved, Slot
 from dss.core.redaction.visibility import Visibility
 from dss.core.shared.models import ProviderAction
 from dss.core.shared.session_state import SessionState
@@ -141,7 +141,8 @@ def _open(ask: Ask, **values: str) -> StoredAsk:
     return StoredAsk(
         ask=ask,
         fields=tuple(
-            StoredField(name=name, value=value) for name, value in values.items()
+            StoredField(name=name, label=name, value=value)
+            for name, value in values.items()
         ),
         status=AskStatus.OPEN,
     )
@@ -258,6 +259,22 @@ def test_intent_is_told_each_open_ask_by_id_and_fields_never_values() -> None:
     assert fields["grievance.description"].is_asked
     assert fields["grievance.category.code"].choices[:2] == ("G001", "G002")
     assert "PMK1234567" not in brief.model_dump_json()
+
+
+def test_intent_is_told_the_otp_by_what_it_is() -> None:
+    """Named by its path, intent would not know "4821" answers it."""
+
+    (otp_field,) = find_action_schema(PMKISAN_SUPPORT).init_fields()
+    otp = Slot(otp_field.path, Missing(), field=otp_field)
+    stored = store_ask(
+        _kisan_complaint(4), (*_FIELDS, otp), is_settled=False, asked=(otp.name,)
+    )
+
+    (brief,) = brief_open_asks((stored,))
+
+    brief_otp = next(f for f in brief.fields if f.name == otp.name)
+    assert brief_otp.label == "One-time password (OTP) the provider sent"
+    assert brief_otp.is_asked
 
 
 def test_a_new_ask_gets_an_id_no_ask_in_the_session_has() -> None:

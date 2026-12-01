@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -18,14 +18,11 @@ from dss.core.forms.init_flow import (
     NoInitPending,
     SavedDetailsUnusable,
     WaitingFlow,
-    decide_after_failed_init_response,
     decide_with_no_waiting_flow,
     end_for_session_not_kept,
     find_waiting_flow,
-    with_details_form_done,
 )
 from dss.core.forms.models import (
-    ActionSchema,
     FlowEnding,
     FormContext,
     FormErrors,
@@ -35,7 +32,6 @@ from dss.core.forms.models import (
 )
 from dss.core.forms.registry import FormLookup
 from dss.core.forms.service import (
-    clear_awaiting_init_record,
     discovery_for_scheme,
     end_for_already_filed,
     end_for_form_errors,
@@ -52,7 +48,7 @@ from dss.core.intent.models import Ask
 from dss.core.moderation.models import ModerationContext, ModerationDecision, Outcome
 from dss.core.moderation.service import moderate
 from dss.core.planner.evidence import assemble_evidence
-from dss.core.planner.models import Evidence, Failure
+from dss.core.planner.models import Evidence
 from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import (
     DiscoveredAnswer,
@@ -77,15 +73,17 @@ from dss.orchestration.form_filing import (
     DetailsFiler,
     DetailsToFile,
     Filed,
+    FilingOutcome,
+    InitResponseNotUsed,
+    InitResponseToSend,
+    NotFiled,
 )
 from dss.orchestration.form_turn import (
     FormTurn,
     FormTurnCloser,
     RedactedTexts,
     ask_for_form_context,
-    call_provider_action,
     redact_texts,
-    warn_if_auth_refused,
 )
 from dss.orchestration.orchestrator import (
     compose_answer,
@@ -236,20 +234,27 @@ class FormPath:
                 action=action,
                 provider=provider,
             ),
-            records=session.forms,
+            session=session,
             visibility=redaction.visibility,
         )
-        match filed:
-            case Filed():
-                # Before the answer streams: a closed screen must still leave
-                # it done.
-                session.update_forms(filed.forms)
-                return self._stream_provider_answer(
-                    filed.response, ask, redaction, form_turn
-                )
-            case AwaitingInitResponse() | FlowDecision():
-                session.update_forms(filed.forms)
-                return await self._finish_turn(filed.ending, form_turn)
+        return await self._reply_to(filed, ask, redaction, form_turn)
+
+    async def _reply_to(
+        self,
+        outcome: FilingOutcome,
+        ask: Ask,
+        redaction: _Redacted,
+        form_turn: _FormTurn,
+    ) -> _Reply:
+        match outcome:
+            case Filed(response=response):
+                return self._stream_provider_answer(response, ask, redaction, form_turn)
+            case (
+                AwaitingInitResponse(ending=ending)
+                | InitResponseNotUsed(ending=ending)
+                | NotFiled(ending=ending)
+            ):
+                return await self._finish_turn(ending, form_turn)
 
     async def _handle_init_response(
         self, form_turn: _FormTurn, session: Session
@@ -303,35 +308,18 @@ class FormPath:
             redaction,
             visibility=redaction.visibility.merged_with(details.visibility),
         )
-        # Removed before the call: a crash after it must not leave a response
-        # that may have reached the provider open to be used again. A failure
-        # the provider never took puts it back (`decide_after_failed_init_response`).
-        session.update_forms(clear_awaiting_init_record(session.forms))
-        response = await self._call_provider_action(
+        outcome = await self._filer.answer_init(
             form_turn,
-            details.submission,
-            flow.action,
-            provider=flow.entry.provider,
+            InitResponseToSend(
+                flow=flow,
+                details=details.submission,
+                init_response=init_response,
+                init_submission=redaction.turn.input,
+            ),
+            session=session,
             visibility=redaction.visibility,
-            init_values=init_response.values,
         )
-        if isinstance(response, Failure):
-            warn_if_auth_refused(response, form_turn.ctx)
-            return await self._update_forms_and_end(
-                decide_after_failed_init_response(
-                    session.forms,
-                    flow,
-                    response,
-                    init_response=redaction.turn.input,
-                    init_form=init_response.definition,
-                    text=self._clarification_text,
-                    now=datetime.now(UTC),
-                ),
-                session,
-                form_turn,
-            )
-        session.update_forms(with_details_form_done(session.forms, flow))
-        return self._stream_provider_answer(response, flow.ask, redaction, form_turn)
+        return await self._reply_to(outcome, flow.ask, redaction, form_turn)
 
     def _stream_provider_answer(
         self,
@@ -384,26 +372,6 @@ class FormPath:
     ) -> TurnFinished:
         return await self._closer.finish(
             ending, form_turn, query=_reference_line(form_turn.turn.input)
-        )
-
-    async def _call_provider_action(  # noqa: PLR0913
-        self,
-        form_turn: _FormTurn,
-        submission: ValidSubmission,
-        action: ActionSchema,
-        *,
-        provider: ProviderCapability,
-        visibility: Visibility,
-        init_values: Mapping[str, str] | None = None,
-    ) -> DiscoveredAnswer | Failure:
-        return await call_provider_action(
-            form_turn,
-            submission.values,
-            action,
-            provider=provider,
-            invocation=self._components.invocation_for(form_turn.turn),
-            visibility=visibility,
-            init_values=init_values,
         )
 
     def _ask_for(self, context: FormContext) -> Ask | None:

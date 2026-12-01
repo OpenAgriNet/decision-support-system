@@ -450,7 +450,6 @@ class TextPath:
             visibility=visibility,
             session=session,
         )
-        session.update_forms(filing.records)
         result = _with_init_awaited(result, filing)
         # Before the no-match exit: a message that only drops a journey has no
         # asks, and the drop must still be kept.
@@ -517,7 +516,7 @@ class TextPath:
         session: Session,
     ) -> TextFiling:
         if turn.accepts_forms:
-            return TextFiling(filed=(), records=session.forms)
+            return TextFiling(filed=())
         return await self._file_text_forms(
             turn,
             result=result,

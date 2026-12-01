@@ -27,14 +27,15 @@ def build_field_slots(
     values: Mapping[str, JsonScalar] | None = None,
 ) -> tuple[Slot, ...]:
     """In the schema's order. `provider` is the one discovery found for the
-    ask; `values` are what the farmer gave on earlier turns, by field name.
-    The OTP has no slot until init has run."""
+    ask; `values` are what the farmer gave, by field name. The OTP has no slot
+    until it is given: it is asked only once init has run."""
 
     given = values or {}
     return tuple(
         Slot(field.path, _starting_state(field, provider, given), field=field)
         for field in schema.must_send
         if field.source is not FieldSource.INIT
+        or _is_usable(field, given.get(field.path))
     )
 
 
@@ -91,3 +92,15 @@ def submission_from_slots(
 
 def _is_the_farmers(slot: Slot) -> bool:
     return slot.field is not None and slot.field.source is FieldSource.FARMER
+
+
+def init_values_from_slots(slots: Sequence[Slot]) -> dict[str, str]:
+    """What the farmer typed once init had run (the OTP), by field name."""
+
+    return {
+        slot.name: str(slot.state.value)
+        for slot in slots
+        if slot.field is not None
+        and slot.field.source is FieldSource.INIT
+        and isinstance(slot.state, Resolved)
+    }

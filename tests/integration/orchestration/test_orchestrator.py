@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
+from datetime import UTC, datetime
 
 import anyio
 import pytest
@@ -20,6 +21,7 @@ from dss.adapters.sinks.memory import MemoryTurnSink
 from dss.config.clarification_text_loader import load_clarification_text
 from dss.core.channel.service import NO_MATCH_TEXT, answer_for_session_busy
 from dss.core.forms.models import (
+    FieldValue,
     FormAwaitingInit,
     FormBlock,
     FormContext,
@@ -29,12 +31,14 @@ from dss.core.forms.models import (
     FormSubmission,
 )
 from dss.core.forms.registry import FormLookup, FormRegistry
+from dss.core.forms.service import with_init_awaited
 from dss.core.intent.models import (
     ClassifiedAsk,
     IntentClassification,
     InteractionType,
     OpenAskStatus,
     OpenAskUpdate,
+    ReadValue,
     Scheme,
     SubjectCategory,
 )
@@ -48,7 +52,12 @@ from dss.core.policy.models import (
     PolicyExample,
 )
 from dss.core.provider_discovery.models import DiscoveryResult, FailureClass
-from dss.core.settlement.ask_state import AskStatus, InputState, StoredAsk
+from dss.core.settlement.ask_state import (
+    AskStatus,
+    InputState,
+    StoredAsk,
+    store_ask,
+)
 from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     Ambiguous,
@@ -1636,3 +1645,141 @@ async def test_init_is_not_sent_when_the_session_cannot_be_kept() -> None:
     assert invocation.calls == []
     assert compose.calls == 0
     assert events[-1].outcome.status is TurnStatus.UNAVAILABLE
+
+
+_OTP_FIELD = "challenge.response.value"
+_KISAN_COMPLAINT = an_ask(
+    subject_categories=SubjectCategory.GRIEVANCE,
+    interaction_type=InteractionType.ACT,
+    scheme=Scheme(code="PM-KISAN", name="PM-KISAN"),
+    action=ProviderAction.SUPPORT,
+)
+
+
+def _waiting_for_the_otp() -> SessionState:
+    """Turn n left this: init sent, the details waiting, the OTP asked."""
+
+    (otp,) = find_action_schema(PMKISAN_SUPPORT).init_fields()
+    slots = (
+        *build_field_slots(
+            find_action_schema(PMKISAN_SUPPORT),
+            provider=_PMKISAN_DESK,
+            values=_PMKISAN_VALUES,
+        ),
+        Slot(otp.path, Missing(), field=otp),
+    )
+    details = FormSubmission(
+        form_id="ask:0",
+        context=PMKISAN_SUPPORT,
+        submission_id="t0",
+        values=tuple(
+            FieldValue(name=name, value=value)
+            for name, value in _PMKISAN_VALUES.items()
+        ),
+    )
+    return SessionState(
+        forms=with_init_awaited(
+            {},
+            details,
+            provider=_PMKISAN_DESK,
+            challenge_method=None,
+            now=datetime.now(UTC),
+        ),
+        asks=(store_ask(_KISAN_COMPLAINT, slots, is_settled=False, asked=(otp.path,)),),
+    )
+
+
+def _settles_with_values(asks, *, values_by_ask, **_):
+    """Real field slots from what the session and intent hold."""
+
+    def frame(ask):
+        return Frame(
+            build_field_slots(
+                find_action_schema(PMKISAN_SUPPORT),
+                provider=_PMKISAN_DESK,
+                values=values_by_ask.get(ask.id, {}),
+            )
+        )
+
+    return tuple(AskSettlement(ask, Settled(frame(ask)), frame(ask)) for ask in asks)
+
+
+def _build_otp_turn(store, *, otp: str | None, **overrides):
+    store.values["c1:s1"] = _waiting_for_the_otp().model_dump_json()
+    values = (ReadValue(field=_OTP_FIELD, value=otp),) if otp else ()
+    return _build(
+        intent=IntentClassification(
+            open_ask_updates=(
+                OpenAskUpdate(ask_id=0, status=OpenAskStatus.CONTINUES, values=values),
+            )
+        ),
+        discovery=a_discovery(
+            discovered(_KISAN_COMPLAINT, capabilities=(_PMKISAN_DESK,))
+        ),
+        forms=build_grievance_forms(),
+        settle_asks=_settles_with_values,
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        sessions=SessionStore(store),
+        **overrides,
+    )
+
+
+async def test_the_otp_files_the_waiting_details() -> None:
+    store = FakeKeyValueStore()
+    invocation = RecordingActionInvocation({"case": {"ticketNo": "K-1"}})
+    compose = _FakeCompose("Filed, ticket K-1 [1].")
+    orch, _ = _build_otp_turn(store, otp="4821", compose=compose, invocation=invocation)
+
+    await _collect(orch, _text_only(_turn("4821")))
+
+    (call,) = invocation.calls
+    assert call.action is ProviderAction.SUPPORT
+    assert call.attributes["challenge"]["response"]["value"] == "4821"
+    assert call.attributes["enrolmentId"] == "PMK1234567"
+    (entry,) = compose.evidence.ask_evidences
+    assert entry.is_served
+    state = _saved_state(store)
+    assert isinstance(state.forms["ask:0"], FormDone)
+    assert state.asks[0].status is AskStatus.SETTLED
+    assert "4821" not in store.values["c1:s1"]
+
+
+async def test_a_reply_without_the_otp_asks_for_it_again() -> None:
+    """No second init: the OTP already sent still works."""
+
+    store = FakeKeyValueStore()
+    invocation = RecordingActionInvocation()
+    compose = _FakeCompose("Please send the OTP.")
+    orch, _ = _build_otp_turn(store, otp=None, compose=compose, invocation=invocation)
+
+    await _collect(orch, _text_only(_turn("I did not get it yet")))
+
+    assert invocation.calls == []
+    (entry,) = compose.evidence.ask_evidences
+    (asked,) = entry.outcome.open_slots
+    assert asked.name == _OTP_FIELD
+    assert isinstance(_saved_state(store).forms["ask:0"], FormAwaitingInit)
+
+
+async def test_a_wrong_otp_is_asked_again_with_the_reason() -> None:
+    store = FakeKeyValueStore()
+    invocation = RecordingActionInvocation(
+        failure=ProviderActionFailedError(
+            ProviderAction.SUPPORT,
+            "openagrinet:Grievance",
+            422,
+            FailureClass.DEFECT,
+        )
+    )
+    orch, _ = _build_otp_turn(
+        store, otp="0000", compose=_FakeCompose("unused"), invocation=invocation
+    )
+
+    events = await _collect(orch, _text_only(_turn("0000")))
+
+    finished = events[-1]
+    assert finished.outcome.status is TurnStatus.REQUIRES_INPUT
+    assert all(isinstance(block, TextBlock) for block in finished.content)
+    state = _saved_state(store)
+    assert isinstance(state.forms["ask:0"], FormAwaitingInit)
+    assert state.asks[0].status is AskStatus.OPEN

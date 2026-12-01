@@ -63,6 +63,17 @@ def test_the_otp_is_not_a_slot_until_init_has_run() -> None:
     assert "challenge.response.value" not in names
 
 
+def test_an_otp_given_after_init_is_a_slot() -> None:
+    """Asked only once init has run, so a value for it means init ran."""
+
+    slots = build_field_slots(
+        _SCHEMA, provider=_DESK, values={"challenge.response.value": "4821"}
+    )
+
+    otp = next(slot for slot in slots if slot.name == "challenge.response.value")
+    assert otp.state == Resolved("4821")
+
+
 def test_a_farmer_field_given_on_an_earlier_turn_is_resolved() -> None:
     slots = build_field_slots(
         _SCHEMA, provider=_DESK, values={"enrolmentId": "PMK1234567"}
