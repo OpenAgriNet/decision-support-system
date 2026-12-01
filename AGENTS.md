@@ -83,7 +83,7 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   the ranking, never the turn. Unset
   (the default), no ranking applies anywhere.
 - Settlement: after intent and discovery, beside moderation (ADR-0023,
-  ADR-0026, proposed), code checks that each ask has the facts it
+  ADR-0027, proposed), code checks that each ask has the facts it
   needs, before any provider is called. Discovery searches every ask; only
   the settled asks' discovery goes on, so the planner never sees an
   unsettled one. Each fact

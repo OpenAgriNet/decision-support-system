@@ -85,10 +85,10 @@ Pure move. Order unchanged. No new test.
 
 ### Step 3: docs
 
-- `docs/ADR/0026-settle-each-ask-after-discovery.md` (proposed): settle runs
+- `docs/ADR/0027-settle-each-ask-after-discovery.md` (proposed): settle runs
   after discovery; discovery searches every ask; the
   planner gets only settled asks. Amends ADR-0023.
-- ADR-0023: "Amended by: ADR-0026" line.
+- ADR-0023: "Amended by: ADR-0027" line.
 - `docs/DSS_ARCHITECTURE.md`: settlement paragraph.
 - `CLAUDE.md` / `AGENTS.md`: settlement tech-stack line.
 

@@ -1,5 +1,5 @@
 """Settlement in a turn: which asks have what they need. `run_turn` calls it
-after discovery, beside moderation (ADR-0026). The wiring hands settlement
+after discovery, beside moderation (ADR-0027). The wiring hands settlement
 the facts it needs about each ask: what the schema packs say of a place, and
 which forms the ask's category has, and, for a client that can't show forms,
 the form's fields and who serves it. Settlement itself reads no pack and no

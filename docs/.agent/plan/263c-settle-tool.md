@@ -68,7 +68,7 @@ Each step: test first, then code, full suite green, review, one commit.
 5. **Orchestrator** (tier 3). The planner runs when an ask has open slots and
    code could not read the reply. Three values in one reply; a value that
    breaks a rule is asked again with the reason.
-6. **Docs.** ADR (settle tool; amends ADR-0026); `DSS_ARCHITECTURE.md`;
+6. **Docs.** ADR (settle tool; amends ADR-0027); `DSS_ARCHITECTURE.md`;
    tech-stack line.
 7. **Speed check.** Benchmark a reply turn that code reads vs one that needs
    the tool.
