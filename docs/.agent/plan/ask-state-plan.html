@@ -1,0 +1,734 @@
+<title>Ask State Plan</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: one reading column; state model as code, flows as diagrams, cases as a table, reviewer notes set apart. */
+:root {
+  --bg: #f6f7f4; --surface: #ffffff; --fg: #1c211d; --muted: #5b655d;
+  --line: #dde2db; --accent: #2f6f4e; --warn: #9a5b12; --note-bg: #eef3fb; --note-line: #3d6aa8;
+  --display: "Space Grotesk", system-ui, sans-serif;
+  --body: "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121614; --surface: #1a201c; --fg: #e4e9e5; --muted: #9aa69d;
+  --line: #2c352f; --accent: #7cc49b; --warn: #e3a95c; --note-bg: #19212c; --note-line: #7fa6dc; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121614; --surface: #1a201c; --fg: #e4e9e5; --muted: #9aa69d;
+  --line: #2c352f; --accent: #7cc49b; --warn: #e3a95c; --note-bg: #19212c; --note-line: #7fa6dc; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 2.5rem 4rem; }
+main { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 2.25rem; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.2; margin: 0; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.1rem; }
+p, ul, ol { margin: 0; max-width: 70ch; }
+ul, ol { padding-left: 1.2rem; }
+li + li { margin-top: .35rem; }
+section { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+code { font-family: var(--mono); font-size: .86em; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3em; }
+pre.code { font-family: var(--mono); font-size: .85rem; line-height: 1.55; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; margin: 0; }
+.lede { color: var(--muted); }
+.eyebrow { font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; margin: 0; }
+.facts { display: flex; flex-wrap: wrap; gap: .5rem; }
+.fact { font-size: .85rem; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: .2rem .75rem; }
+.fact b { color: var(--accent); font-weight: 600; }
+.examples { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; }
+.ex { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: .8rem; display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
+.ex q { font-family: var(--mono); font-size: .88rem; quotes: "“" "”"; }
+.ex span { font-size: .82rem; color: var(--muted); }
+.ex.out { border-style: dashed; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+th, td { text-align: left; vertical-align: top; padding: .55rem .7rem; border-bottom: 1px solid var(--line); }
+th { font-family: var(--display); font-weight: 600; }
+td a { color: var(--accent); }
+.verdict { font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+.v-good { color: var(--accent); } .v-no { color: var(--warn); }
+.turn { font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.notes { background: var(--note-bg); border-left: 3px solid var(--note-line); border-radius: 0 8px 8px 0; padding: 1rem 1.2rem; }
+.notes .eyebrow { color: var(--note-line); }
+nav.toc { display: flex; flex-wrap: wrap; gap: .4rem .9rem; font-size: .88rem; }
+nav.toc a { color: var(--accent); text-decoration: none; }
+nav.toc a:hover, nav.toc a:focus-visible { text-decoration: underline; }
+@media (max-width: 640px) { .examples { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } }
+</style>
+
+<main>
+  <header style="display:flex;flex-direction:column;gap:.7rem">
+    <span class="eyebrow">DSS · guided forms · final plan</span>
+    <h1>Ask state and settlement</h1>
+    <p class="lede">Each ask and its slots live in Redis per session. Settlement is a tool the planner calls. For every ask, the planner calls <code>settle</code> first: code checks the slot asked last, and an LLM reads the reply only when code can't. While a slot is missing, the composer asks for it. When nothing is missing, the planner calls <code>select</code> and the provider answers.</p>
+    <div class="facts">
+      <span class="fact">Store <b>Redis</b></span>
+      <span class="fact">Time limit <b>1 hour</b></span>
+      <span class="fact">Key <b>sessionId</b></span>
+      <span class="fact">Settlement <b>planner tool</b></span>
+      <span class="fact">One exit to the farmer <b>Composer</b></span>
+    </div>
+    <nav class="toc" aria-label="Sections">
+      <a href="#state">State</a><a href="#roles">Who does what</a><a href="#turn">One turn</a><a href="#tool">Tool call</a><a href="#journey">Enrollment ID journey</a><a href="#cases">Cases</a><a href="#options">Where settlement sits</a><a href="#notes">Open points</a>
+    </nav>
+  </header>
+
+  <section id="state">
+    <h2>State in Redis</h2>
+    <p>One <code>AskState</code> per session, kept for 1 hour.</p>
+<pre class="code">AskState
+  sessionId
+  userId
+  asks: [Ask]
+
+Ask
+  askId
+  settled                       // the settle tool sets it
+  slots: [Slot]
+  answered: fulfilled | unfulfilled | errored
+                                // orchestrator sets it after the answer is given
+
+Slot
+  name: str                     // place, scheme, enrollmentId, phone number
+  state: SlotState
+  user_input_state: asked | pending | NA
+
+type SlotState = Resolved[Any] | Ambiguous[Any] | Unresolved | Missing | Unservable</pre>
+    <p><code>SlotState</code> is the set settlement already uses today. Form fields such as <code>enrollmentId</code> become slots beside place and scheme. In the examples below the pack's rule for <code>enrollmentId</code> is "10 digits".</p>
+  </section>
+
+  <section id="roles">
+    <h2>Who does what</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Component</th><th>Kind</th><th>Does</th><th>Never does</th></tr></thead>
+        <tbody>
+          <tr><td>Experience API</td><td>Caller</td><td>Sends the turn with <code>sessionId</code>, <code>senderId</code> and whether it can show forms. Shows the reply.</td><td>Keeps ask state.</td></tr>
+          <tr><td>Orchestrator</td><td>Code</td><td>Locks the session and loads <code>AskState</code> at the start. Runs the steps in order. Saves <code>AskState</code> at the end. Sets <code>answered</code>.</td><td>Words anything for the farmer.</td></tr>
+          <tr><td>Redis</td><td>Store</td><td>Holds <code>AskState</code> per session for 1 hour. One turn at a time per session (lock).</td><td>Holds the OTP.</td></tr>
+          <tr><td>Intent</td><td>LLM</td><td>Reads the message with the open asks. Finds new asks, or says the message answers an open one.</td><td>Checks values.</td></tr>
+          <tr><td>Moderation</td><td>LLM</td><td>Runs beside intent. Stops harmful turns.</td><td>Reads Redis.</td></tr>
+          <tr><td>Planner</td><td>LLM agent</td><td>For each ask: calls <code>settle</code>, then <code>select</code> / <code>select_next</code> only if settled. Builds the evidence.</td><td>Decides if a value is valid.</td></tr>
+          <tr><td><strong>Settlement</strong> (planner tool)</td><td>Code, then LLM</td><td><strong>Deterministic:</strong> works out the slots from the packs and form registry, cleans and checks the slot asked last, picks the next missing one. <strong>LLM:</strong> reads a value from a sentence or another language, only when code can't. Its value is checked by code too.</td><td>Writes to Redis directly. Talks to the farmer.</td></tr>
+          <tr><td>Discovery and provider</td><td>Network</td><td>Finds who serves the ask. Runs init (sends the OTP), support, status.</td><td>Sees an unsettled ask: <code>select</code> refuses one, in code.</td></tr>
+          <tr><td>Composer</td><td>LLM</td><td>Words the question or the answer in the farmer's language. The only exit to the farmer.</td><td>Decides what to ask.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="turn">
+    <h2>One turn</h2>
+<pre class="mermaid diagram">
+flowchart TD
+  U[Farmer message] --> R[(Redis: AskState by sessionId)]
+  R --> IM[Intent and moderation, in parallel&lt;br/&gt;intent matches the message to an open ask or finds a new one]
+  IM --> P[Planner agent]
+  P --> T[[settle tool]]
+  T --> D{Deterministic settlement&lt;br/&gt;is the slot asked last resolved?}
+  D -->|yes or no, code can tell| RES[Settled or NeedsInput with reason]
+  D -->|code can't read the reply| L[LLM settlement reads the value]
+  L --> CHK[Code checks the LLM's value]
+  CHK --> RES
+  RES --> P2{Planner: settled?}
+  P2 -->|yes| S[[select tool: discovery and provider]]
+  P2 -->|no| C[Composer asks for the slot, with the reason]
+  S --> C2[Composer writes the answer]
+  C --> SAVE[Orchestrator saves AskState to Redis]
+  C2 --> SAVE
+</pre>
+    <ol>
+      <li><strong>Orchestrator</strong> locks the session and loads <code>AskState</code> from Redis by <code>sessionId</code>.</li>
+      <li><strong>Intent</strong> gets the message with the open asks. It says which open ask the message answers, or what new ask it holds. Moderation runs beside it.</li>
+      <li><strong>Planner</strong> calls the <code>settle</code> tool for each ask.</li>
+      <li><strong>Settle tool:</strong> code cleans and checks the slot asked last. If code can't read the reply, LLM settlement reads the value and code checks it. It returns <code>Settled</code> or <code>NeedsInput(slot, reason)</code>.</li>
+      <li><strong>Planner:</strong> a settled ask goes to <code>select</code>. An unsettled one goes into the evidence as "needs input".</li>
+      <li><strong>Composer</strong> asks for the next slot, or writes the answer. Orchestrator saves the state and unlocks.</li>
+    </ol>
+  </section>
+
+  <section id="tool">
+    <h2>How the tool call works</h2>
+    <p>The planner is a Pydantic AI agent. Its model sees the asks and the tools, and asks for tool calls. The agent runs each tool in code and hands the result back to the model. <code>select</code> checks in code that its ask is settled, so the model can't skip <code>settle</code>.</p>
+<pre class="mermaid diagram">
+sequenceDiagram
+  participant O as Orchestrator
+  participant A as Planner agent (code)
+  participant M as Planner model (LLM)
+  participant T as settle tool
+  participant SS as Session (in memory)
+  participant SE as select tool
+  O->>A: run(asks [a1], session)
+  A->>M: asks + tools settle, select, select_next
+  M-->>A: tool call settle(a1)
+  A->>T: settle(a1)
+  T->>SS: read a1 slots
+  T-->>A: NeedsInput(enrollmentId, reason)
+  A->>M: tool result
+  alt the ask needs input
+    M-->>A: final output: a1 needs enrollmentId
+    A-->>O: evidence: NeedsClarification(enrollmentId)
+  else the ask is settled
+    M-->>A: tool call select(a1)
+    A->>SE: select(a1)
+    SE->>SS: is a1 settled? yes
+    SE-->>A: provider data
+    A->>M: tool result
+    M-->>A: final output: evidence
+    A-->>O: evidence: Attempted(results)
+  end
+  Note over M,SE: select called on an unsettled ask returns an error to the model, never a provider call
+</pre>
+  </section>
+
+  <section>
+    <h3>Inside the settle tool</h3>
+    <p>What one <code>settle</code> call does. Code runs first; the LLM only when code can't read the reply. The LLM's value is checked by code too.</p>
+<pre class="mermaid diagram">
+sequenceDiagram
+  participant P as Planner
+  participant S as settle tool
+  participant DS as Deterministic settlement (code)
+  participant LS as LLM settlement
+  participant SS as Session (in memory)
+  P->>S: settle(ask_id)
+  S->>SS: read the ask: slots, slot asked last
+  S->>DS: frame + this turn's message
+  DS->>DS: clean the value (spaces, dashes, Hindi digits)
+  DS->>DS: check the asked slot against the pack's rules
+  alt the value passes
+    DS-->>S: Resolved(value)
+  else the value fails
+    DS-->>S: Unresolved(reason)
+  else code can't tell (a sentence, another language)
+    DS-->>S: needs LLM
+    S->>LS: slot name, its rules, the message
+    LS-->>S: a value, or why there is none
+    S->>DS: check the LLM's value against the rules
+    DS-->>S: Resolved or Unresolved(reason)
+  end
+  S->>SS: update the slot, mark the next missing slot asked
+  alt nothing missing
+    S-->>P: Settled
+  else a slot missing or unresolved
+    S-->>P: NeedsInput(slot, reason)
+  end
+  Note over SS: Redis is written once, by the orchestrator, at the end of the turn
+</pre>
+  </section>
+
+  <section id="journey">
+    <h2>The enrollment ID journey, turn by turn</h2>
+    <p>One PM-KISAN complaint from start to ticket. Every case of the enrollment ID answer is here: a bad bare value, a bad value in a sentence, then the right 10 digits.</p>
+
+    <span class="turn">Turn 1 · a new request</span>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant X as Experience API
+  participant O as Orchestrator
+  participant R as Redis
+  participant I as Intent
+  participant M as Moderation
+  participant P as Planner
+  participant S as settle tool
+  participant C as Composer
+  F->>X: "my kisan money stopped, I want to complain"
+  X->>O: POST /v1/turns (sessionId, senderId, text only)
+  O->>R: lock session, load AskState
+  R-->>O: no open asks
+  par
+    O->>I: message + history + open asks (none)
+    I-->>O: new Ask a1 {Grievance, PMKISAN, support}
+  and
+    O->>M: message + history
+    M-->>O: proceed
+  end
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  Note over S: slots from the packs and form registry
+  Note over S: action, scheme resolved. enrollmentId, category, description missing
+  S-->>P: NeedsInput(enrollmentId)
+  P-->>O: evidence: a1 needs enrollmentId
+  O->>C: evidence
+  C-->>X: "What is your enrollment ID?"
+  O->>R: save AskState (1 hour), unlock
+  X-->>F: question
+</pre>
+
+    <span class="turn">Turn 2 · a bare value, wrong length, caught in code</span>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant R as Redis
+  participant I as Intent
+  participant P as Planner
+  participant S as settle tool
+  participant C as Composer
+  F->>O: "1233 4552 1133"
+  O->>R: lock, load AskState
+  R-->>O: a1, enrollmentId asked
+  O->>I: message + open ask a1
+  I-->>O: answers open ask a1
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  Note over S: code: spaces removed, 12 digits, the rule says 10. No LLM call.
+  S-->>P: NeedsInput(enrollmentId, 12 digits, needs 10)
+  P-->>O: evidence with the reason
+  O->>C: evidence
+  C-->>F: "That ID has 12 digits. It should have 10. Please check it."
+  O->>R: save (attempts 1), unlock
+</pre>
+
+    <span class="turn">Turn 3 · a sentence, read by LLM settlement, too short</span>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant I as Intent
+  participant P as Planner
+  participant S as settle tool (code)
+  participant L as LLM settlement
+  participant C as Composer
+  F->>O: "My enrollmentID is 124256"
+  O->>I: message + open ask a1
+  I-->>O: answers open ask a1
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  S->>S: a sentence, code can't read it
+  S->>L: slot enrollmentId, rule 10 digits, message
+  L-->>S: value 124256
+  S->>S: check: 6 digits, needs 10
+  S-->>P: NeedsInput(enrollmentId, 6 digits, needs 10)
+  P-->>O: evidence with the reason
+  O->>C: evidence
+  C-->>F: "That ID has 6 digits. It should have 10."
+</pre>
+
+    <span class="turn">Turn 4 · the right 10 digits</span>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant R as Redis
+  participant I as Intent
+  participant P as Planner
+  participant S as settle tool
+  participant C as Composer
+  F->>O: "sorry, it is 12345 67890"
+  O->>R: lock, load AskState
+  O->>I: message + open ask a1
+  I-->>O: answers open ask a1
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  alt code can read it (a bare value)
+    Note over S: code: 1234567890, 10 digits, passes
+  else code can't (a sentence)
+    Note over S: LLM reads 1234567890, code checks, passes
+  end
+  S->>S: enrollmentId Resolved, category marked asked
+  S-->>P: NeedsInput(category, options Payment, Aadhaar, Other)
+  P-->>O: evidence: a1 needs category
+  O->>C: evidence
+  C-->>F: "Thank you. What went wrong? Payment, Aadhaar, or something else?"
+  O->>R: save: enrollmentId = 1234567890, category asked
+</pre>
+
+    <span class="turn">Turn 5 · a pick-list answer in the farmer's words</span>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant P as Planner
+  participant S as settle tool
+  participant L as LLM settlement
+  participant C as Composer
+  F->>O: "paisa wala problem hai"
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  S->>S: not one of the option values
+  S->>L: slot category, options, message
+  L-->>S: PAYMENT
+  S->>S: PAYMENT is an option, Resolved
+  S-->>P: NeedsInput(description)
+  P-->>O: evidence: a1 needs description
+  O->>C: evidence
+  C-->>F: "Tell me in a few words what happened."
+</pre>
+
+    <span class="turn">Turn 6 · last detail, provider sends the OTP</span>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant R as Redis
+  participant P as Planner
+  participant S as settle tool
+  participant SE as select tool
+  participant N as Discovery and provider
+  participant C as Composer
+  F->>O: "no money since March"
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  S-->>P: Settled (all details in)
+  P->>SE: select(a1)
+  SE->>N: discovery finds the PM-KISAN desk
+  SE->>N: init(enrollmentId)
+  N-->>F: SMS with the OTP
+  N-->>SE: OTP sent
+  SE-->>P: needs the OTP
+  P-->>O: evidence: a1 needs the OTP
+  O->>R: save: a1 waits for the OTP
+  O->>C: evidence
+  C-->>F: "I sent a code to your phone. What is the code?"
+</pre>
+
+    <span class="turn">Turn 7 · the OTP, filed</span>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant R as Redis
+  participant P as Planner
+  participant S as settle tool
+  participant SE as select tool
+  participant N as Provider
+  participant C as Composer
+  F->>O: "482913"
+  O->>R: lock, load AskState
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  Note over S: OTP checked in code (6 digits), kept in memory only
+  S-->>P: Settled
+  P->>SE: select(a1)
+  SE->>N: support(details + OTP)
+  N-->>SE: ticket 7712
+  SE-->>P: ticket 7712
+  P-->>O: evidence
+  O->>O: a1.answered = fulfilled
+  O->>C: evidence
+  C-->>F: "Your complaint is filed. Ticket 7712."
+  O->>R: save (no OTP), unlock
+</pre>
+    <p class="lede">Open: today the form path calls init and support, outside the planner. Here <code>select</code> does it. Settle in #263.</p>
+  </section>
+
+  <section id="cases">
+    <h2>Cases</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Case</th><th>Example</th><th>Who decides</th><th>What happens</th></tr></thead>
+        <tbody>
+          <tr><td>Bare value, right</td><td>"12345 67890"</td><td>Code</td><td>Saved, next slot asked (turn 4)</td></tr>
+          <tr><td>Bare value, wrong</td><td>"1233 4552 1133"</td><td>Code</td><td>Asked again with the reason (turn 2)</td></tr>
+          <tr><td>Sentence, right</td><td>"my ID is 1234567890"</td><td>LLM, then code</td><td>Saved, next slot asked</td></tr>
+          <tr><td>Sentence, wrong</td><td>"My enrollmentID is 124256"</td><td>LLM, then code</td><td>Asked again with the reason (turn 3)</td></tr>
+          <tr><td>Pick list in own words</td><td>"paisa wala problem"</td><td>LLM, then code</td><td>Mapped to an option (turn 5)</td></tr>
+          <tr><td>Several slots at once</td><td>"ID 1234567890, payment stopped in March"</td><td>LLM, then code</td><td>All saved, only what is left is asked</td></tr>
+          <tr><td>No value</td><td>"I don't have it"</td><td>LLM</td><td>Slot stays missing, farmer told where it is needed</td></tr>
+          <tr><td>Unsure scheme</td><td>"kisan yojana"</td><td>Intent, then code</td><td>"Do you mean PM-KISAN?"</td></tr>
+          <tr><td>Unrelated question</td><td>"will it rain tomorrow?"</td><td>Intent</td><td>Answered, then the pending slot asked again</td></tr>
+          <tr><td>Too many wrong tries</td><td>3rd wrong ID</td><td>Code</td><td>Ask closed as unfulfilled</td></tr>
+          <tr><td>Wrong OTP</td><td>"111111"</td><td>Provider</td><td>OTP asked again</td></tr>
+          <tr><td>Client shows forms</td><td>web app</td><td>Code</td><td>Form sent instead of one question</td></tr>
+          <tr><td>Two messages at once</td><td>double tap on send</td><td>Redis lock</td><td>Second waits for the first</td></tr>
+          <tr><td>Two asks in one message</td><td>complaint + weather</td><td>Planner</td><td>Settled in parallel, one reply</td></tr>
+          <tr><td>Provider fails</td><td>timeout</td><td>Provider</td><td>Ask marked errored</td></tr>
+          <tr><td>Back after 1 hour</td><td>any reply</td><td>Redis TTL</td><td>Starts again</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h3>Several slots in one message</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant P as Planner
+  participant S as settle tool
+  participant L as LLM settlement
+  participant C as Composer
+  F->>P: "ID 1234567890, payment stopped in March"
+  P->>S: settle(a1)
+  S->>L: open slots enrollmentId, category, description + message
+  L-->>S: enrollmentId 1234567890, category PAYMENT, description "payment stopped in March"
+  S->>S: code checks each value, all pass
+  S-->>P: Settled
+  P->>P: select(a1), init, OTP sent
+  P->>C: evidence: needs the OTP
+  C-->>F: "I sent a code to your phone. What is the code?"
+</pre>
+  </section>
+
+  <section>
+    <h3>The farmer has no value</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant P as Planner
+  participant S as settle tool
+  participant L as LLM settlement
+  participant C as Composer
+  F->>P: "I don't have it"
+  P->>S: settle(a1)
+  S->>L: slot enrollmentId, message
+  L-->>S: no value, the farmer does not have it
+  S-->>P: NeedsInput(enrollmentId, farmer has none)
+  P->>C: evidence
+  C-->>F: "I need your enrollment ID to file this. You can send it when you have it."
+  Note over P,C: telling the farmer where to find it is the FAQ case, not in scope now
+</pre>
+  </section>
+
+  <section>
+    <h3>Unsure scheme: confirm first</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant I as Intent
+  participant P as Planner
+  participant S as settle tool
+  participant C as Composer
+  F->>I: "kisan yojana ka paisa nahi aaya"
+  I-->>P: Ask a1, scheme guessed PM-KISAN
+  P->>S: settle(a1)
+  S-->>P: NeedsInput(scheme, Ambiguous, confirm PM-KISAN)
+  P->>C: evidence
+  C-->>F: "Do you mean PM-KISAN?"
+  F->>I: "haan"
+  I-->>P: a1, scheme PM-KISAN
+  P->>S: settle(a1)
+  S-->>P: NeedsInput(enrollmentId)
+  P->>C: evidence
+  C-->>F: "What is your enrollment ID?"
+</pre>
+  </section>
+
+  <section>
+    <h3>An unrelated question in the middle</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant I as Intent
+  participant P as Planner
+  participant S as settle tool
+  participant SE as select tool
+  participant C as Composer
+  F->>I: "will it rain in Pune tomorrow?"
+  I-->>P: new Ask a2 (weather). a1 untouched, still open
+  P->>S: settle(a2)
+  S-->>P: Settled (place Pune)
+  P->>SE: select(a2)
+  SE-->>P: forecast
+  P->>C: evidence: a2 answered, a1 still needs enrollmentId
+  C-->>F: forecast + "When you are ready, what is your enrollment ID?"
+</pre>
+  </section>
+
+  <section>
+    <h3>Too many wrong tries</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant P as Planner
+  participant S as settle tool
+  participant C as Composer
+  F->>O: "99999"
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  S->>S: wrong again, attempts = 3, the limit
+  S-->>P: CannotServe(enrollmentId, too many tries)
+  P-->>O: evidence
+  O->>O: a1.answered = unfulfilled, ask closed
+  O->>C: evidence
+  C-->>F: "I could not get a valid ID. Please start again when you have it."
+</pre>
+  </section>
+
+  <section>
+    <h3>Wrong OTP</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant P as Planner
+  participant S as settle tool
+  participant SE as select tool
+  participant N as Provider
+  participant C as Composer
+  F->>P: "111111"
+  P->>S: settle(a1)
+  S-->>P: Settled (6 digits, the form is right)
+  P->>SE: select(a1)
+  SE->>N: support(details + OTP)
+  N-->>SE: refused, OTP does not match
+  SE-->>P: refused
+  P->>C: evidence: a1 needs the OTP again
+  C-->>F: "That code did not match. Please check the SMS and send it again."
+</pre>
+  </section>
+
+  <section>
+    <h3>A client that can show forms</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant X as Web app
+  participant O as Orchestrator
+  participant P as Planner
+  participant S as settle tool
+  participant C as Composer
+  X->>O: turn (accepts text and form)
+  O->>P: asks [a1]
+  P->>S: settle(a1)
+  S-->>P: NeedsInput(enrollmentId, category, description)
+  P-->>O: evidence
+  O->>C: evidence
+  C-->>X: a short line + form block with all three fields
+  F->>X: fills the form
+  X->>O: form submission
+  O->>P: asks [a1] with all values
+  P->>S: settle(a1)
+  Note over S: same code checks, all slots at once
+  S-->>P: Settled
+</pre>
+  </section>
+
+  <section>
+    <h3>Two asks in one turn</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant P as Planner
+  participant S as settle tool
+  participant L as LLM settlement
+  participant N as Provider
+  participant C as Composer
+  F->>P: "my category is payment, and will it rain in Pune tomorrow?"
+  par a1: the open complaint
+    P->>S: settle(a1)
+    S->>L: read category from the sentence
+    L-->>S: PAYMENT
+    S-->>P: NeedsInput(description)
+  and a2: weather, new
+    P->>S: settle(a2)
+    S-->>P: Settled (place Pune resolved)
+    P->>N: select(a2)
+    N-->>P: forecast
+  end
+  P->>C: evidence for a1 and a2
+  C-->>F: forecast + "Tell me in a few words what happened."
+</pre>
+  </section>
+
+  <section>
+    <h3>Two messages at once</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O1 as Orchestrator (turn 1)
+  participant O2 as Orchestrator (turn 2)
+  participant R as Redis
+  F->>O1: "1234567890"
+  F->>O2: "1234567890" (double tap)
+  O1->>R: lock session
+  R-->>O1: held
+  O2->>R: lock session
+  Note over O2,R: waits up to the acquire timeout
+  O1->>R: save, unlock
+  R-->>O2: held
+  O2->>R: load AskState: enrollmentId already resolved
+  Note over O2: the repeat is read against the newer state
+</pre>
+  </section>
+
+  <section>
+    <h3>The provider fails</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant R as Redis
+  participant P as Planner
+  participant N as Provider
+  participant C as Composer
+  P->>N: select(a1): support(details + OTP)
+  N--xP: timeout
+  P-->>O: evidence: a1 failed
+  O->>O: a1.answered = errored
+  O->>C: evidence
+  C-->>F: "I could not reach PM-KISAN. Please try again later."
+  O->>R: save, unlock
+  Note over O,R: open: after errored, retry, keep the details, or drop the ask
+</pre>
+  </section>
+
+  <section>
+    <h3>The farmer comes back after more than 1 hour</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant O as Orchestrator
+  participant R as Redis
+  participant I as Intent
+  participant C as Composer
+  F->>O: "no money since March"
+  O->>R: lock, load AskState
+  R-->>O: nothing (expired after 1 hour)
+  O->>I: message, no open asks
+  I-->>O: new ask, or nothing clear
+  O->>C: evidence
+  C-->>F: "Let's start again. What would you like to do?"
+</pre>
+  </section>
+
+  <section>
+    <h3>What the farmer may type that is out of scope</h3>
+    <div class="examples">
+      <div class="ex"><q>1233 4552 1133</q><span>A bare value. Code checks it.</span></div>
+      <div class="ex"><q>My enrollmentID is 124256</q><span>A sentence, maybe another language. LLM reads it, code checks it.</span></div>
+      <div class="ex out"><q>Where can I find my enrollment ID?</q><span>A question about the field (FAQ). Not in scope now.</span></div>
+    </div>
+  </section>
+
+  <section id="options">
+    <h2>Where settlement sits</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Option</th><th>View</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>Its own step after intent (today, ADR-0023)</td><td>Works for action, scheme, place. Form inputs across turns would grow it into a second planner.</td><td><span class="verdict v-no">Moving away</span></td></tr>
+          <tr><td>A tool for intent</td><td>May not work: discovery is needed to get the fields.</td><td><span class="verdict v-no">Unlikely</span></td></tr>
+          <tr><td>A tool for the planner</td><td>The planner calls <code>settle</code> before <code>select</code> for every ask. Inside, code first, LLM only when code can't. The planner already does a lot; keeping the checks in code keeps its prompt small.</td><td><span class="verdict v-good">Chosen</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Card: <a href="https://github.com/OpenAgriNet/engineering-tracker/issues/262">#262 Settlement runs as a planner tool</a>. Epic: <a href="https://github.com/OpenAgriNet/engineering-tracker/issues/261">#261</a>.</p>
+  </section>
+
+  <section>
+    <h2>Composer as the only exit</h2>
+    <ul>
+      <li><strong>Con:</strong> it adds latency. Every question goes through one more LLM call.</li>
+      <li><strong>Pro:</strong> the composer is the one way out to the farmer. To fix the tone, change it in one place.</li>
+      <li><strong>Rejected:</strong> leave at settlement and skip the composer to save time. The tone would then live in two places.</li>
+    </ul>
+  </section>
+
+  <section id="notes" class="notes">
+    <span class="eyebrow">Claude's notes · open points</span>
+    <ul>
+      <li><strong><code>select</code> must refuse an unsettled ask, in code.</strong> With settlement a tool, the model chooses the order. The guard keeps ADR-0023's promise: no provider call for an ask that is not settled.</li>
+      <li><strong>The planner model now runs on every turn,</strong> even when the only result is "ask for the next slot". Today that turn skips the planner. Measure it with the speed benchmark (#262 asks for no slowdown). A code shortcut is possible: if every ask needs input, skip the model.</li>
+      <li><strong>Fields don't need discovery.</strong> A form's farmer fields come from the form registry, built from the schema packs at boot. They are known right after intent. Only <code>provider.*</code> values come from discovery.</li>
+      <li><strong>Define <code>asked</code> and <code>pending</code>.</strong> Suggested: <code>asked</code> = the question went out and we wait; <code>pending</code> = needed but not asked yet; <code>NA</code> = not needed from the farmer.</li>
+      <li><strong>"An ask with the same values".</strong> Name the match: category + scheme + action. A second complaint for the same scheme needs a rule too.</li>
+      <li><strong>1 hour changes ADR-0022.</strong> It says 180 seconds and the smallest PII footprint.</li>
+      <li><strong><code>errored</code> needs a next step.</strong> Retry, ask the farmer to try later, or drop the ask.</li>
+      <li><strong>The try limit (3 here) is our number.</strong> Make it a setting.</li>
+      <li><strong>Stale asks.</strong> An ask the farmer walked away from comes back to intent for an hour. Drop it after N turns that don't touch it.</li>
+    </ul>
+  </section>
+</main>
