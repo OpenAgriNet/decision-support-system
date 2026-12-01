@@ -556,19 +556,23 @@ def test_a_resent_init_waits_again_and_offers_the_same_init_form() -> None:
 
 
 @pytest.mark.parametrize(
-    ("failure", "cause"),
+    ("kind", "cause"),
     [
-        (_failure(503, retry_after_seconds=30), Cause.PROVIDER_UNAVAILABLE),
-        (_failure(429, retry_after_seconds=30), Cause.PROVIDER_UNAVAILABLE),
-        (_failure(400, retry_after_seconds=30), Cause.PROVIDER_REJECTED),
+        (ProviderFailureKind.OUTCOME_UNKNOWN, Cause.PROVIDER_UNAVAILABLE),
+        (ProviderFailureKind.NOT_SENT, Cause.PROVIDER_UNAVAILABLE),
+        (ProviderFailureKind.REFUSED, Cause.PROVIDER_REJECTED),
     ],
-    ids=["unreachable", "busy", "refused"],
+    ids=["outcome-unknown", "not-sent", "refused"],
 )
 def test_a_failed_resend_keeps_the_init_form_open(
-    failure: Failure, cause: Cause
+    kind: ProviderFailureKind, cause: Cause
 ) -> None:
     ending = end_for_failed_resend(
-        failure, _flow(), form_id="otp-1", init_form=_init_form(), text=_TEXT
+        _failure(kind, retry_after_seconds=30),
+        _flow(),
+        form_id="otp-1",
+        init_form=_init_form(),
+        text=_TEXT,
     )
 
     assert ending.status is TurnStatus.UNAVAILABLE
@@ -590,12 +594,13 @@ def test_a_resend_reply_without_a_challenge_reads_as_refused() -> None:
     assert ending.answer.content == _init_form_again(_TEXT.init_resend_failed)
 
 
-@pytest.mark.parametrize("status_code", [401, 403])
-def test_our_credentials_refused_on_resend_end_text_only(status_code: int) -> None:
-    failure = _failure(status_code)
-
+def test_our_credentials_refused_on_resend_end_text_only() -> None:
     ending = end_for_failed_resend(
-        failure, _flow(), form_id="otp-1", init_form=_init_form(), text=_TEXT
+        _failure(ProviderFailureKind.UNAUTHORISED),
+        _flow(),
+        form_id="otp-1",
+        init_form=_init_form(),
+        text=_TEXT,
     )
 
     assert ending.status is TurnStatus.UNAVAILABLE

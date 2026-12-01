@@ -552,6 +552,10 @@ def end_for_init_without_challenge(
     )
 
 
+def cause_for_failed_init(kind: ProviderFailureKind) -> Cause:
+    return _FIRST_CALL_EXITS[ProviderAction.INIT][kind].cause
+
+
 def _end_with(
     submission: FormSubmission,
     failure_exit: FailureExit,

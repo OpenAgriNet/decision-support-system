@@ -33,6 +33,7 @@ from dss.core.forms.service import (
     INTERNAL_ERROR_EXIT,
     answer_with_form,
     answer_with_text,
+    cause_for_failed_init,
     clear_awaiting_init_record,
     end_for_failed_call,
     end_for_init_without_challenge,
@@ -184,13 +185,13 @@ def end_for_failed_resend(
         return _init_form_again(form_id, init_form, flow.entry.challenge_method)
 
     match failure:
-        case Failure() if is_auth_refused(failure):
-            return _ended_by_our_fault(text)
+        case Failure(kind=ProviderFailureKind.UNAUTHORISED):
+            return _ended_for_good(INTERNAL_ERROR_EXIT, text)
         case InitReplyWithoutChallenge():
             return _ended_with_resend_not_sent(Cause.PROVIDER_REJECTED, offer(), text)
         case Failure():
             return _ended_with_resend_not_sent(
-                _cause_for_failed_init(failure),
+                cause_for_failed_init(failure.kind),
                 offer(),
                 text,
                 retry_after_seconds=failure.retry_after_seconds,

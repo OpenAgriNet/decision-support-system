@@ -22,7 +22,6 @@ from dss.core.forms.challenge import (
 )
 from dss.core.forms.init_flow import InitCall
 from dss.core.forms.models import ActionSchema, FlowEnding, FormContext
-from dss.core.forms.service import is_auth_refused
 from dss.core.intent.models import Ask, Scheme
 from dss.core.intent.service import scheme_with_code
 from dss.core.planner.models import Failure
@@ -30,6 +29,7 @@ from dss.core.provider_discovery.models import DiscoveredAnswer, ProviderCapabil
 from dss.core.redaction.turn import surrounding_texts_of, with_surrounding_texts
 from dss.core.redaction.visibility import Visibility
 from dss.core.shared.models import (
+    ProviderFailureKind,
     TurnContext,
     TurnFinished,
     TurnInput,
@@ -127,7 +127,7 @@ async def call_provider_action(  # noqa: PLR0913
 
 
 def warn_if_auth_refused(failure: Failure, ctx: TurnContext) -> None:
-    if is_auth_refused(failure):
+    if failure.kind is ProviderFailureKind.UNAUTHORISED:
         warn_auth_refused(failure, request_id=ctx.trace_id)
 
 
