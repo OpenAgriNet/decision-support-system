@@ -1,4 +1,4 @@
-# ADR-0027: Form Journeys in Text
+# ADR-0028: Form Journeys in Text
 
 - **Status:** PROPOSED
 - **Date:** 2026-11-30

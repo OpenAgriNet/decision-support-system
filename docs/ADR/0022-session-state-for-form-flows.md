@@ -4,7 +4,7 @@
 - **Date:** 2026-11-05
 - **Deciders:** DSS implementation
 - **Amends:** `docs/DSS_ARCHITECTURE.md` §1.2, "the DSS never owns session state"
-- **Amended by:** ADR-0027 (one hour; a session also holds a text turn's asks)
+- **Amended by:** ADR-0028 (one hour; a session also holds a text turn's asks)
 
 ---
 

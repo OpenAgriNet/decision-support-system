@@ -96,7 +96,7 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   asked. For a text-only client, a form's fields become slots too, from the
   form's `ActionSchema` (fixed from the schema, provider from discovery,
   farmer from the farmer), asked a group at a time: what init does not need,
-  then what it needs, then the OTP (ADR-0027, proposed). The session keeps
+  then what it needs, then the OTP (ADR-0028, proposed). The session keeps
   the turn's asks, each with one id for the session. Intent is told the open
   form journeys by id (fields, never values), returns whether the message
   continues, leaves waiting or drops each, and the values it gives; code
