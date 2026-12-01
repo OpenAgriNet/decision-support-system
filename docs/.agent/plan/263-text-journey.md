@@ -10,7 +10,7 @@ each ask after discovery) is merged.
 | A | Form fields become slots | `263a-form-field-slots.md` | #193 | main |
 | B | Ask state kept in Redis; intent reads the farmer's values | `263b-ask-state.md` | #194 | A |
 | C | ~~`settle` as a planner tool~~: replaced by B, intent reads the values (ADR-0028) | `263c-settle-tool.md` | — | — |
-| D | File the form: init, the OTP, the answer | `263d-filing.md` | — | B |
+| D | File the form: init, the OTP, the answer | `263d-filing.md` | (to open) | B |
 
 Then, not planned in detail yet:
 

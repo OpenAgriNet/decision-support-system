@@ -1,6 +1,6 @@
 # #263 D: file a form asked in text
 
-Part of #263. Stacks on B (#194). Index: `263-text-journey.md`.
+Part of #263. Stacks on B (#194). Index: `263-text-journey.md`. Built: steps 1–6 on `feat/263d-filing`.
 
 ## Problem
 

@@ -86,6 +86,25 @@ Fields: option 1. Time limit: option 1.
   intent said. Other asks (weather, prices) are read again from the
   history, as before.
 - **A session lives one hour**, was 180 seconds. One key, forms included.
+- **Code files the form once every field is in.** Settlement already says
+  whether an ask can be served; a settled text-only ask with a form is filed
+  in the same turn, before the planner runs. Not the planner's `select`: the
+  form, the provider and the values are known, so there is nothing for a
+  model to choose. No confirm step: the last answer sends the details. The
+  planner plans only the turn's other asks. The provider's answer joins the
+  evidence like any result, and the composer words it. Filing reuses the
+  form path's own steps (`orchestration/form_filing.py`), so the call, the
+  failure answers and the "done" record are the same.
+- **A scheme that needs init asks for the OTP in text.** Init is sent with
+  the details, which wait in the session as on the form path (keyed
+  `ask:<id>`). The OTP is asked like any field, by what it is ("one-time
+  password the provider sent"), never by its path. Without a session store
+  init is not sent: the reply to it could never find the details.
+- **Intent reads the OTP** as it reads any field. Given, it becomes a slot,
+  is checked against its rules, and is sent with the waiting details in the
+  same turn. Never saved. A reply without it asks again, with no second
+  init. One the provider did not use (wrong, or never reached) keeps the
+  details waiting, and the farmer is told why, without the form.
 
 ## 5. Consequences
 
@@ -103,3 +122,10 @@ Fields: option 1. Time limit: option 1.
   `unfulfilled`, `errored` or `dropped`; marking the first three comes later
   (#263).
 - Intent's prompt grows by one short section when a journey is open.
+- A text journey files with no confirm step: the farmer's last answer is
+  their yes.
+- A text-only farmer cannot ask for the OTP to be sent again yet: a reply
+  without it is asked again. No limit on OTP tries yet.
+- The first form filed in a message with several, if refused, ends the
+  turn with the form path's answer; the turn's other asks are not answered
+  that turn.
