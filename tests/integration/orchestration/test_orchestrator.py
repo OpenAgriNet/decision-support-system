@@ -20,6 +20,7 @@ from dss.adapters.sinks.memory import MemoryTurnSink
 from dss.config.clarification_text_loader import load_clarification_text
 from dss.core.channel.service import NO_MATCH_TEXT, answer_for_session_busy
 from dss.core.forms.models import (
+    FormAwaitingInit,
     FormBlock,
     FormContext,
     FormDefinition,
@@ -1528,3 +1529,110 @@ async def test_the_planner_answers_the_other_asks_beside_a_filed_form() -> None:
     assert [discovered.ask.id for discovered in plan.discovery.asks] == [0]
     assert [source.id for source in compose.evidence.sources] == ["1", "2"]
     assert all(entry.is_served for entry in compose.evidence.ask_evidences)
+
+
+_PMKISAN_DESK = build_capability(
+    provider_id="kisan-desk",
+    provider_name="PM-KISAN desk",
+    capability="openagrinet:Grievance",
+    resource_id="res:pmkisan:grievance",
+    observed_categories=("Grievance",),
+)
+_PMKISAN_VALUES = {
+    "enrolmentId": "PMK1234567",
+    "grievance.category.code": "G001",
+    "grievance.description": "Money not received",
+}
+_CHALLENGE = {"challenge": {"issued": {"method": "OTP", "channel": "SMS"}}}
+
+
+def _settles_pmkisan_fields(asks, **_):
+    slots = build_field_slots(
+        find_action_schema(PMKISAN_SUPPORT),
+        provider=_PMKISAN_DESK,
+        values=_PMKISAN_VALUES,
+    )
+    return tuple(
+        AskSettlement(ask, Settled(Frame(slots)), Frame(slots)) for ask in asks
+    )
+
+
+def _build_pmkisan_journey(**overrides):
+    complaint = an_ask(
+        subject_categories=SubjectCategory.GRIEVANCE,
+        interaction_type=InteractionType.ACT,
+        scheme=Scheme(code="PM-KISAN", name="PM-KISAN"),
+        action=ProviderAction.SUPPORT,
+    )
+    return _build(
+        intent=IntentClassification(
+            asks=(
+                ClassifiedAsk(
+                    subject_categories=SubjectCategory.GRIEVANCE,
+                    interaction_type=InteractionType.ACT,
+                    scheme=complaint.scheme,
+                    action=ProviderAction.SUPPORT,
+                ),
+            )
+        ),
+        discovery=a_discovery(discovered(complaint, capabilities=(_PMKISAN_DESK,))),
+        forms=build_grievance_forms(),
+        settle_asks=_settles_pmkisan_fields,
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        **overrides,
+    )
+
+
+async def test_a_form_that_needs_init_asks_for_the_otp_in_text() -> None:
+    """PM-KISAN sends an OTP first. The farmer is asked for it as a question,
+    not shown the OTP form."""
+
+    invocation = RecordingActionInvocation(replies={ProviderAction.INIT: _CHALLENGE})
+    compose = _FakeCompose("Please send the OTP you just got.")
+    orch, _ = _build_pmkisan_journey(
+        compose=compose,
+        invocation=invocation,
+        sessions=SessionStore(FakeKeyValueStore()),
+    )
+
+    events = await _collect(orch, _text_only(_turn("Money not received")))
+
+    assert [call.action for call in invocation.calls] == [ProviderAction.INIT]
+    (entry,) = compose.evidence.ask_evidences
+    (otp,) = entry.outcome.open_slots
+    assert otp.name == "challenge.response.value"
+    assert events[-1].outcome.status is TurnStatus.REQUIRES_INPUT
+    assert not any(isinstance(block, FormBlock) for block in events[-1].content)
+
+
+async def test_the_otp_wait_is_kept_in_the_session_without_its_value() -> None:
+    store = FakeKeyValueStore()
+    orch, _ = _build_pmkisan_journey(
+        compose=_FakeCompose("Please send the OTP."),
+        invocation=RecordingActionInvocation(replies={ProviderAction.INIT: _CHALLENGE}),
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch, _text_only(_turn("Money not received")))
+
+    state = _saved_state(store)
+    assert isinstance(state.forms["ask:0"], FormAwaitingInit)
+    (kept,) = state.asks
+    assert kept.status is AskStatus.OPEN
+    otp = next(f for f in kept.fields if f.name == "challenge.response.value")
+    assert otp.input_state is InputState.ASKED
+    assert otp.value is None
+
+
+async def test_init_is_not_sent_when_the_session_cannot_be_kept() -> None:
+    """Without Redis the OTP's reply could never find the details again."""
+
+    invocation = RecordingActionInvocation(replies={ProviderAction.INIT: _CHALLENGE})
+    compose = _FakeCompose("unused")
+    orch, _ = _build_pmkisan_journey(compose=compose, invocation=invocation)
+
+    events = await _collect(orch, _text_only(_turn("Money not received")))
+
+    assert invocation.calls == []
+    assert compose.calls == 0
+    assert events[-1].outcome.status is TurnStatus.UNAVAILABLE

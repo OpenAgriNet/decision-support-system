@@ -222,6 +222,16 @@ def label_for(path: str) -> str:
     return words[:1].upper() + words[1:]
 
 
+# Whatever the pack calls it, an init field answers the provider's challenge.
+_INIT_FIELD_LABEL = "One-time password (OTP) the provider sent"
+
+
+def label_of(field: ActionField) -> str:
+    if field.source is FieldSource.INIT:
+        return _INIT_FIELD_LABEL
+    return label_for(field.path)
+
+
 class FormActionName(StrEnum):
     RESEND_INIT = "resend_init"
 

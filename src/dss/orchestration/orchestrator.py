@@ -451,6 +451,7 @@ class TextPath:
             session=session,
         )
         session.update_forms(filing.records)
+        result = _with_init_awaited(result, filing)
         # Before the no-match exit: a message that only drops a journey has no
         # asks, and the drop must still be kept.
         session.update_asks(
@@ -522,7 +523,7 @@ class TextPath:
             result=result,
             ctx=ctx,
             recorder=recorder,
-            records=session.forms,
+            session=session,
             visibility=visibility,
         )
 
@@ -859,13 +860,23 @@ def _asks_to_keep(settlements: Sequence[AskSettlement]) -> tuple[StoredAsk, ...]
     )
 
 
+def _with_init_awaited(result: TurnResult, filing: TextFiling) -> TurnResult:
+    """An ask whose init went out now waits on the farmer for the OTP."""
+
+    waiting = {settled.ask.id: settled for settled in filing.awaiting_init}
+    settlements = tuple(
+        waiting.get(settled.ask.id, settled) for settled in result.settlements
+    )
+    return result.model_copy(update={"settlements": settlements})
+
+
 def _without_filed_asks(result: TurnResult, filing: TextFiling) -> TurnResult:
-    """The planner never sees an ask whose form was filed in code."""
+    """The planner never sees an ask that filing took."""
 
     planned_ids = frozenset(
         discovered.ask.id
         for discovered in result.discovery.asks
-        if discovered.ask.id not in filing.filed_ask_ids
+        if discovered.ask.id not in filing.handled_ask_ids
     )
     return result.model_copy(
         update={"discovery": result.discovery.narrowed_to(planned_ids)}

@@ -72,7 +72,12 @@ from dss.core.stream_response.service import ComposeStream
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
 from dss.orchestration.discovery import DiscoverProviders
-from dss.orchestration.form_filing import DetailsFiler, DetailsToFile, Filed
+from dss.orchestration.form_filing import (
+    AwaitingInitResponse,
+    DetailsFiler,
+    DetailsToFile,
+    Filed,
+)
 from dss.orchestration.form_turn import (
     FormTurn,
     FormTurnCloser,
@@ -242,8 +247,9 @@ class FormPath:
                 return self._stream_provider_answer(
                     filed.response, ask, redaction, form_turn
                 )
-            case FlowDecision():
-                return await self._update_forms_and_end(filed, session, form_turn)
+            case AwaitingInitResponse() | FlowDecision():
+                session.update_forms(filed.forms)
+                return await self._finish_turn(filed.ending, form_turn)
 
     async def _handle_init_response(
         self, form_turn: _FormTurn, session: Session

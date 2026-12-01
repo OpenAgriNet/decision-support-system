@@ -12,7 +12,9 @@ from dss.core.forms.models import FlowEnding, FormRecords
 from dss.core.intent.models import Ask, AskId
 from dss.core.provider_discovery.models import DiscoveredAnswer
 from dss.core.redaction.visibility import Visibility
+from dss.core.settlement.models import AskSettlement
 from dss.core.shared.models import TextQuery, TurnContext, UserTurn
+from dss.orchestration.session import Session
 from dss.orchestration.turn import TurnResult
 
 
@@ -22,12 +24,21 @@ class TextFiling:
     filed: tuple[tuple[Ask, DiscoveredAnswer], ...]
     # The session's form records to save.
     records: FormRecords
+    # Asks whose init went out, each now asking the farmer for the OTP.
+    awaiting_init: tuple[AskSettlement, ...] = ()
     # Set when a form could not be filed: the turn ends with it.
     ending: FlowEnding | None = None
 
     @property
-    def filed_ask_ids(self) -> frozenset[AskId]:
-        return frozenset(ask.id for ask, _ in self.filed)
+    def handled_ask_ids(self) -> frozenset[AskId]:
+        """Asks the planner must not see: filing took them."""
+
+        return frozenset(
+            (
+                *(ask.id for ask, _ in self.filed),
+                *(waiting.ask.id for waiting in self.awaiting_init),
+            )
+        )
 
 
 class FileTextForms(Protocol):
@@ -38,6 +49,7 @@ class FileTextForms(Protocol):
         result: TurnResult,
         ctx: TurnContext,
         recorder: TurnRecorder,
-        records: FormRecords,
+        session: Session,
         visibility: Visibility,
-    ) -> TextFiling: ...
+    ) -> TextFiling:
+        """Reads the session; saving what it returns is the caller's."""
