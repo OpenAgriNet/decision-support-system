@@ -12,6 +12,7 @@ from dss.core.intent.models import (
     InteractionType,
     OpenAskStatus,
     OpenAskUpdate,
+    ReadValue,
     Scheme,
     SubjectCategory,
 )
@@ -22,10 +23,12 @@ from dss.core.settlement.ask_state import (
     StoredField,
     brief_open_asks,
     join_open_asks,
+    reveal_values,
     store_ask,
 )
 from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import Resolved, Slot
+from dss.core.redaction.visibility import Visibility
 from dss.core.shared.models import ProviderAction
 from dss.core.shared.session_state import SessionState
 from tests.support.asks import an_ask
@@ -309,3 +312,61 @@ def test_a_new_ask_gets_an_id_no_ask_in_the_session_has() -> None:
     joined = join_open_asks((_RAIN,), (answered, _open(_kisan_complaint(2))))
 
     assert [ask.id for ask in joined.asks] == [5]
+
+
+def test_intent_values_join_a_continuing_asks_stored_ones() -> None:
+    stored = _open(_kisan_complaint(2), **{"grievance.category.code": "G001"})
+    update = OpenAskUpdate(
+        ask_id=2,
+        status=OpenAskStatus.CONTINUES,
+        values=(ReadValue(field="enrolmentId", value="UP123456789"),),
+    )
+
+    joined = join_open_asks((), (stored,), updates=(update,))
+
+    assert joined.values_by_ask == {
+        2: {"grievance.category.code": "G001", "enrolmentId": "UP123456789"}
+    }
+
+
+def test_intent_values_reach_an_open_ask_the_message_named_again() -> None:
+    """ "My PM-KISAN complaint, ID UP123456789": a new ask that is ask 2."""
+
+    update = OpenAskUpdate(
+        ask_id=2,
+        status=OpenAskStatus.CONTINUES,
+        values=(ReadValue(field="enrolmentId", value="UP123456789"),),
+    )
+
+    joined = join_open_asks(
+        (_kisan_complaint(0),), (_open(_kisan_complaint(2)),), updates=(update,)
+    )
+
+    assert joined.values_by_ask == {2: {"enrolmentId": "UP123456789"}}
+
+
+def test_a_tagged_value_is_swapped_back_for_the_real_one() -> None:
+    visibility = Visibility(values={"«pm_kisan_id_1»": "UP123456789"})
+    update = OpenAskUpdate(
+        ask_id=2,
+        status=OpenAskStatus.CONTINUES,
+        values=(ReadValue(field="enrolmentId", value="«pm_kisan_id_1»"),),
+    )
+
+    (revealed,) = reveal_values((update,), visibility)
+
+    assert revealed.values == (ReadValue(field="enrolmentId", value="UP123456789"),)
+
+
+def test_a_value_that_cannot_be_swapped_back_is_left_out() -> None:
+    """A destroyed Aadhaar stays a tag: never stored, so it is asked again."""
+
+    update = OpenAskUpdate(
+        ask_id=2,
+        status=OpenAskStatus.CONTINUES,
+        values=(ReadValue(field="enrolmentId", value="«aadhaar_1»"),),
+    )
+
+    (revealed,) = reveal_values((update,), Visibility(values={}))
+
+    assert revealed.values == ()

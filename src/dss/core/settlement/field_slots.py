@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from dss.core.forms.models import ActionField, ActionSchema, FieldSource, JsonScalar
-from dss.core.forms.service import provider_value
+from dss.core.forms.service import breaks_its_rules, provider_value
 from dss.core.provider_discovery.models import ProviderCapability
 from dss.core.settlement.models import Missing, Resolved, Slot, SlotState
 
@@ -40,7 +40,13 @@ def _starting_state(
         # Today's provider, not a stored one: discovery may rank another first.
         case FieldSource.PROVIDER:
             return Resolved(provider_value(field.path, provider))
-        case _ if field.path in given:
+        case _ if _is_usable(field, given.get(field.path)):
             return Resolved(given[field.path])
         case _:
             return Missing()
+
+
+def _is_usable(field: ActionField, value: JsonScalar | None) -> bool:
+    """A value that breaks the field's rules is asked again, as on the form."""
+
+    return value is not None and not breaks_its_rules(field, str(value))

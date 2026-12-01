@@ -68,3 +68,22 @@ def test_a_stored_provider_value_does_not_beat_todays_provider() -> None:
 
     provider = next(slot for slot in slots if slot.name == "provider.id")
     assert provider.state == Resolved("kisan-desk")
+
+
+def test_a_given_value_that_breaks_its_fields_rule_is_asked_again() -> None:
+    """The text path checks a value as the form path does. "PMK 12" is too
+    short for an enrolment ID."""
+
+    slots = build_field_slots(_SCHEMA, provider=_DESK, values={"enrolmentId": "PM1"})
+
+    enrolment = next(slot for slot in slots if slot.name == "enrolmentId")
+    assert enrolment.state == Missing()
+
+
+def test_a_choice_outside_the_fields_options_is_asked_again() -> None:
+    slots = build_field_slots(
+        _SCHEMA, provider=_DESK, values={"grievance.category.code": "WEATHER"}
+    )
+
+    category = next(slot for slot in slots if slot.name == "grievance.category.code")
+    assert category.state == Missing()

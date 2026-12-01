@@ -62,19 +62,30 @@ Fields: option 1. Time limit: option 1.
 - **The session holds the turn's asks.** Each with its form fields' values
   and whether each was asked. Action, scheme and place are read again from
   the stored ask. Saved only on a turn moderation let through.
-- **Intent reads each open form journey.** It is told the session's open
-  asks, numbered: category, scheme, action, and which fields are given,
-  missing and asked last, by label, never by value. For each it says
+- **An ask keeps one id for the whole session.** A new ask gets the next id
+  no stored ask has.
+- **Intent reads each open form journey, and its values.** It is told the
+  session's open asks by id: category, scheme, action, and each field's
+  name, label and choices, and whether it is given or asked last. Never a
+  value the farmer gave. For each it returns `{ask_id, status, values}`:
   whether the message `continues` it ('PMK1234', 'my kisan complaint'),
   leaves it to `wait` ('full form of PMFBY', 'will it rain?') or `drops` it
-  ('forget the complaint'). A journey that continues joins the turn with its
-  stored values. One that waits stays in the session, untouched: asking for
-  its fields beside every other question would nag. One that is dropped is
+  ('forget the complaint'), and, for one that continues, the value the
+  message gives for each field ('paisa nahi aaya' maps to the payment
+  choice). One call does both, beside moderation; the planner needs no
+  `settle` tool to read replies.
+- **Code decides what is kept.** Intent reads the redacted message, so a
+  value may be a tag (`«pm_kisan_id_1»`): it is swapped back for the real
+  value; one that cannot be (a destroyed Aadhaar) is left out. Each value is
+  checked against its field's rules, the form path's own check; one that
+  breaks them is asked again. A journey that continues joins the turn with
+  its values. One that waits stays in the session, untouched: asking for its
+  fields beside every other question would nag. One that is dropped is
   closed as `dropped`. Code backs intent up: a new ask with the same
   category, interaction, scheme and action is that journey, so a repeat
-  never starts a second one; and with no reading, a message with no ask of
-  its own (a bare reply) continues the journey. Other asks (weather, prices)
-  are read again from the history, as before.
+  never starts a second one; and with nothing said of it, a message with no
+  ask of its own (a bare reply) continues the journey. Other asks (weather,
+  prices) are read again from the history, as before.
 - **A session lives one hour**, was 180 seconds. One key, forms included.
 
 ## 5. Consequences
@@ -85,9 +96,10 @@ Fields: option 1. Time limit: option 1.
 - The OTP is still never stored.
 - A form journey survives a turn about something else without nagging, and a
   repeated request does not start a second journey.
-- Until the farmer's reply is read into a slot (#263, the planner's `settle`
-  tool), a text-only client is asked the same group each turn. No client sends
-  `acceptsForms: false` yet.
+- Values given in the first message, before the form is known, are not
+  read: the farmer is asked for them. A value that breaks a rule is asked
+  again without saying why yet: the reason would show the value to the
+  composer. No client sends `acceptsForms: false` yet.
 - Closed asks are kept for the session too. An answer is `fulfilled`,
   `unfulfilled`, `errored` or `dropped`; marking the first three comes later
   (#263).

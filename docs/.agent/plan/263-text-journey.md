@@ -9,7 +9,7 @@ Part of epic #261. Design: the ask-state plan (shared artifact). Stacked on
 |---|---|---|---|
 | A | Form fields become slots | `263a-form-field-slots.md` | #192 |
 | B | Ask state kept in Redis | `263b-ask-state.md` | A |
-| C | `settle` as a planner tool (code, then LLM) | `263c-settle-tool.md` | B |
+| C | ~~`settle` as a planner tool~~: replaced, intent reads the values (ADR-0027) | `263c-settle-tool.md` | B |
 
 Then, not planned in detail yet:
 

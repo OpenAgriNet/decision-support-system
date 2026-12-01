@@ -22,6 +22,7 @@ from dss.core.intent.models import (
     InteractionType,
     OpenAskStatus,
     OpenAskUpdate,
+    ReadValue,
     PlaceSource,
     ResolvedPlace,
     Scheme,
@@ -40,6 +41,7 @@ from dss.core.policy.models import (
 from dss.core.provider_discovery.models import (
     DiscoveryResult,
 )
+from dss.core.redaction.visibility import Visibility
 from dss.core.settlement.ask_state import AskStatus, StoredAsk, StoredField
 from dss.core.settlement.models import (
     AskSettlement,
@@ -537,6 +539,41 @@ async def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
     (rain,) = result.intent.asks
     assert discovery.asks_seen == [(rain,)]
     assert result.open_asks == (_OPEN_COMPLAINT,)
+
+
+async def test_a_value_intent_reads_reaches_settlement_as_the_real_value() -> None:
+    """Intent read "«pm_kisan_id_1»" from the redacted reply; settlement gets
+    the farmer's real ID, to check and keep."""
+
+    reply = IntentClassification(
+        open_ask_updates=(
+            OpenAskUpdate(
+                ask_id=4,
+                status=OpenAskStatus.CONTINUES,
+                values=(ReadValue(field="enrolmentId", value="«pm_kisan_id_1»"),),
+            ),
+        )
+    )
+    heard: list[dict[str, object]] = []
+
+    def settle(asks: Sequence[Ask], **context: object) -> tuple[AskSettlement, ...]:
+        heard.append(context)
+        return settles_every_ask(asks)
+
+    await run_turn(
+        _turn("my id is «pm_kisan_id_1»"),
+        intent_llm=_FakeIntentLLM(reply),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=FakePromptProvider(),
+        policies=[],
+        discover_providers=_FakeDiscovery(),
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settle,
+        session_asks=(_OPEN_COMPLAINT,),
+        visibility=Visibility(values={"«pm_kisan_id_1»": "UP123456789"}),
+    )
+
+    assert heard[0]["values_by_ask"] == {4: {"enrolmentId": "UP123456789"}}
 
 
 async def test_intent_is_told_the_open_asks_and_a_dropped_one_is_closed() -> None:

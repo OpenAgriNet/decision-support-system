@@ -19,9 +19,11 @@ from dss.core.intent.models import (
     OpenAskStatus,
     OpenAskUpdate,
     OpenFieldBrief,
+    ReadValue,
     Scheme,
     UnlistedScheme,
 )
+from dss.core.redaction.visibility import TAG, Visibility
 from dss.core.settlement.models import Resolved, Slot
 
 
@@ -144,6 +146,7 @@ def join_open_asks(
     stored_open = [ask for ask in stored if ask.status is AskStatus.OPEN]
     matches = {ask.id: _find_same(ask, stored_open) for ask in new_asks}
     named = [match for match in matches.values() if match is not None]
+    update_by_id = {update.ask_id: update for update in updates}
     status_by_id = {update.ask_id: update.status for update in updates}
     statuses = [
         _status_of(
@@ -164,11 +167,16 @@ def join_open_asks(
         asks=(*numbered, *(open_ask.ask for open_ask in going_on)),
         values_by_ask={
             **{
-                ask.id: _values_of(match)
+                ask.id: _values_with(match, update_by_id.get(match.ask.id))
                 for ask, match in zip(numbered, matches.values(), strict=True)
                 if match is not None
             },
-            **{open_ask.ask.id: _values_of(open_ask) for open_ask in going_on},
+            **{
+                open_ask.ask.id: _values_with(
+                    open_ask, update_by_id.get(open_ask.ask.id)
+                )
+                for open_ask in going_on
+            },
         },
         open_asks=tuple(
             open_ask
@@ -285,6 +293,39 @@ def _scheme_identity(
             return name
         case None:
             return None
+
+
+def _values_with(
+    stored: StoredAsk, update: OpenAskUpdate | None
+) -> Mapping[str, JsonScalar]:
+    """The stored values, with what intent read this turn on top. Settlement
+    checks each against its field's rules."""
+
+    read = {} if update is None else {item.field: item.value for item in update.values}
+    return {**_values_of(stored), **read}
+
+
+def reveal_values(
+    updates: Sequence[OpenAskUpdate], visibility: Visibility
+) -> tuple[OpenAskUpdate, ...]:
+    """Intent reads the redacted message, so a value may be a tag. Each is
+    swapped for the real value; one that cannot be (a destroyed Aadhaar) is
+    left out, never stored."""
+
+    return tuple(
+        update.model_copy(update={"values": _revealed(update.values, visibility)})
+        for update in updates
+    )
+
+
+def _revealed(
+    values: Sequence[ReadValue], visibility: Visibility
+) -> tuple[ReadValue, ...]:
+    revealed = (
+        item.model_copy(update={"value": visibility.reveal(item.value)})
+        for item in values
+    )
+    return tuple(item for item in revealed if not TAG.search(item.value))
 
 
 def _values_of(stored: StoredAsk) -> Mapping[str, JsonScalar]:

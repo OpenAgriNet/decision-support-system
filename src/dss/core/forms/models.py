@@ -102,7 +102,7 @@ class FormDefinition(BaseModel):
         cls, context: FormContext, fields: Iterable[ActionField]
     ) -> FormDefinition:
         return cls(
-            context=context, fields=tuple(_to_form_field(field) for field in fields)
+            context=context, fields=tuple(to_form_field(field) for field in fields)
         )
 
     def field(self, name: str) -> FieldDefinition | None:
@@ -178,7 +178,7 @@ _WORD_BREAK = re.compile(
 )
 
 
-def _to_form_field(field: ActionField) -> FieldDefinition:
+def to_form_field(field: ActionField) -> FieldDefinition:
     return FieldDefinition(
         name=field.path,
         label=label_for(field.path),

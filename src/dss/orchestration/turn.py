@@ -45,10 +45,12 @@ from dss.core.moderation.models import (
 from dss.core.moderation.service import moderate
 from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import DiscoveryResult
+from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.settlement.ask_state import (
     StoredAsk,
     brief_open_asks,
     join_open_asks,
+    reveal_values,
 )
 from dss.core.settlement.models import AskSettlement
 from dss.core.shared.models import TextQuery, UserTurn
@@ -193,6 +195,7 @@ async def run_turn(  # noqa: PLR0913
     nearest_max_km: float = DEFAULT_NEAREST_MAX_KM,
     now: datetime | None = None,
     session_asks: Sequence[StoredAsk] = (),
+    visibility: Visibility = NOTHING_HELD,
 ) -> TurnResult:
     """Classify intent, moderate the turn, find who can answer each ask, then
     settle each one.
@@ -240,7 +243,9 @@ async def run_turn(  # noqa: PLR0913
             classification, turn, lookup=area_lookup, nearest_max_km=nearest_max_km
         )
         joined = join_open_asks(
-            read.asks, session_asks, updates=classification.open_ask_updates
+            read.asks,
+            session_asks,
+            updates=reveal_values(classification.open_ask_updates, visibility),
         )
         intent = read.model_copy(update={"asks": joined.asks})
         open_asks_left = joined.open_asks
