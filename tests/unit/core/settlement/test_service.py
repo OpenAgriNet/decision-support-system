@@ -10,10 +10,12 @@ from dss.core.intent.models import (
     SubjectCategory,
     UnclearAction,
 )
+from dss.core.settlement.ask_slots import frame_for
+from dss.core.settlement.asking_order import fields_init_needs
+from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     Ambiguous,
     AskRequirements,
-    AskSettlement,
     AskSlot,
     CannotServe,
     Frame,
@@ -28,8 +30,14 @@ from dss.core.settlement.models import (
     UnservableReason,
 )
 from dss.core.settlement.requirements import build_ask_requirements
-from dss.core.settlement.service import settle, settle_asks
+from dss.core.settlement.service import settle
 from tests.support.asks import an_ask, numbered
+from tests.support.grievance_pack import (
+    PMKISAN_INIT,
+    PMKISAN_SUPPORT,
+    find_action_schema,
+)
+from tests.support.providers import build_capability
 
 PLACE = AskSlot.PLACE
 # Form field names: settle works on any frame, not only an ask's.
@@ -101,20 +109,18 @@ def test_each_ask_settles_on_its_own() -> None:
         _ask(SubjectCategory.GRIEVANCE, InteractionType.ACT),
     )
 
-    settlements = settle_asks(
-        (weather, grievance),
-        requirements_for=lambda ask: AskRequirements(
+    def requirements_for(ask: Ask) -> AskRequirements:
+        return AskRequirements(
             needs_place=ask is weather,
             scheme_codes_with_a_form=frozenset(),
             actions_with_a_form=frozenset(),
-        ),
-    )
+        )
 
-    assert settlements == (
-        AskSettlement(
-            weather, NeedsClarification(open_slots=(Slot(PLACE, Missing()),))
-        ),
-        AskSettlement(grievance, Settled(Frame(slots=()))),
+    assert settle(frame_for(weather, requirements_for(weather))) == (
+        NeedsClarification(open_slots=(Slot(PLACE, Missing()),))
+    )
+    assert settle(frame_for(grievance, requirements_for(grievance))) == Settled(
+        Frame(slots=())
     )
 
 
@@ -134,15 +140,36 @@ def test_a_scheme_is_not_turned_away_before_the_action_is_known() -> None:
         FormContext(scheme="PM-KISAN", category="Grievance", action="status"),
     ]
 
-    settlements = settle_asks(
-        (problem,),
-        requirements_for=lambda ask: build_ask_requirements(
-            ask, needs_place=False, forms=forms
-        ),
+    requirements = build_ask_requirements(problem, needs_place=False, forms=forms)
+
+    assert settle(frame_for(problem, requirements)) == NeedsClarification(
+        open_slots=(Slot(AskSlot.ACTION, Missing()),)
     )
 
-    assert settlements == (
-        AskSettlement(
-            problem, NeedsClarification(open_slots=(Slot(AskSlot.ACTION, Missing()),))
-        ),
+
+_KISAN_FIELDS = build_field_slots(
+    find_action_schema(PMKISAN_SUPPORT), provider=build_capability()
+)
+_KISAN_INIT_NEEDS = fields_init_needs(find_action_schema(PMKISAN_INIT))
+
+
+def _named(*names: str) -> tuple[Slot, ...]:
+    return tuple(slot for slot in _KISAN_FIELDS if slot.name in names)
+
+
+def test_a_form_asks_its_next_group_of_fields() -> None:
+    settlement = settle(Frame(slots=_KISAN_FIELDS), fields_init_needs=_KISAN_INIT_NEEDS)
+
+    assert settlement == NeedsClarification(
+        open_slots=_named("grievance.category.code", "grievance.description")
     )
+
+
+def test_an_open_slot_intent_reads_is_asked_before_any_field() -> None:
+    action = Slot(AskSlot.ACTION, Missing())
+
+    settlement = settle(
+        Frame(slots=(action, *_KISAN_FIELDS)), fields_init_needs=_KISAN_INIT_NEEDS
+    )
+
+    assert settlement == NeedsClarification(open_slots=(action,))

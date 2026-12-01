@@ -33,6 +33,7 @@ from dss.core.planner.models import (
     Source,
     SourceKind,
 )
+from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     Ambiguous,
     AskSlot,
@@ -57,6 +58,8 @@ from dss.ports.prompts import PromptIdentifier
 from tests.support.asks import an_ask
 from tests.support.evidence import build_evidence
 from tests.support.fakes import FakePromptProvider
+from tests.support.grievance_pack import PMKISAN_SUPPORT, find_action_schema
+from tests.support.providers import build_capability
 
 PULSES = Source(id="1", name="PulsesGuidelines2025", kind=SourceKind.PROVIDER, url=None)
 ICAR = Source(id="2", name="ICAR Agro-Advisories", kind=SourceKind.PROVIDER, url=None)
@@ -259,6 +262,26 @@ def test_an_ask_waiting_on_the_farmer_asks_one_question() -> None:
     assert "place" in rendered
     assert "village" not in rendered
     assert "Nothing was retrieved" not in rendered
+
+
+def test_a_group_of_form_fields_is_asked_together_by_label() -> None:
+    """A text-only client gets the form's fields as questions. The farmer
+    sees labels and choices, never the pack's paths."""
+
+    fields = {
+        slot.name: slot
+        for slot in build_field_slots(
+            find_action_schema(PMKISAN_SUPPORT), provider=build_capability()
+        )
+    }
+
+    rendered = render_evidence(
+        _waiting_on(fields["grievance.category.code"], fields["grievance.description"])
+    )
+
+    assert "Grievance category code (one of G001, G002," in rendered
+    assert "Grievance description" in rendered
+    assert "grievance.description" not in rendered
 
 
 def test_a_missing_action_asks_new_or_old() -> None:

@@ -134,6 +134,9 @@ class Location(_WireIn):
 
 class ResponseSpec(_WireIn):
     max_characters: int | None = Field(default=None, ge=1)
+    # False for a client that can only show text: the form's inputs are asked
+    # one question at a time instead.
+    accepts_forms: bool = True
 
 
 class Attributes(_WireIn):

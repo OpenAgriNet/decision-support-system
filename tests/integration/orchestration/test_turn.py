@@ -22,6 +22,7 @@ from dss.core.intent.models import (
     InteractionType,
     PlaceSource,
     ResolvedPlace,
+    Scheme,
     SubjectCategory,
     UnclearAction,
 )
@@ -49,6 +50,7 @@ from dss.core.settlement.models import (
 from dss.core.shared.models import (
     Geometry,
     Location,
+    ProviderAction,
     TextQuery,
     UserTurn,
 )
@@ -58,6 +60,7 @@ from dss.ports.area_lookup import AreaMatch
 from tests.support.asks import an_ask, numbered
 from tests.support.discovery import a_discovery, discovered
 from tests.support.fakes import FakeAreaLookup, FakePromptProvider
+from tests.support.grievance_pack import build_grievance_forms
 from tests.support.providers import build_capability
 from tests.support.settlement import settles_every_ask, settles_with
 
@@ -420,9 +423,11 @@ async def test_discovery_searches_every_ask_before_settlement() -> None:
     settle = settles_with(_SETTLED, _NEEDS_PLACE)
     asks_searched_before_settling: list[tuple[Ask, ...]] = []
 
-    def settle_after_discovery(asks: Sequence[Ask]) -> tuple[AskSettlement, ...]:
+    def settle_after_discovery(
+        asks: Sequence[Ask], **context: object
+    ) -> tuple[AskSettlement, ...]:
         asks_searched_before_settling.extend(discovery.asks_seen)
-        return settle(asks)
+        return settle(asks, **context)
 
     result = await run_turn(
         _turn("potato price, and will it rain?"),
@@ -441,6 +446,31 @@ async def test_discovery_searches_every_ask_before_settlement() -> None:
         AskSettlement(potato, _SETTLED),
         AskSettlement(rain, _NEEDS_PLACE),
     )
+
+
+async def test_settlement_hears_what_discovery_found_and_if_forms_can_show() -> None:
+    """A text-only client's form is asked as questions, using the provider
+    discovery found. Both reach settlement from the turn."""
+
+    found = a_discovery(discovered(0))
+    heard: list[dict[str, object]] = []
+
+    def settle(asks: Sequence[Ask], **context: object) -> tuple[AskSettlement, ...]:
+        heard.append(context)
+        return settles_every_ask(asks)
+
+    await run_turn(
+        _turn("potato price").model_copy(update={"accepts_forms": False}),
+        intent_llm=_FakeIntentLLM(IntentClassification(asks=(_POTATO,))),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=FakePromptProvider(),
+        policies=[],
+        discover_providers=_FakeDiscovery(found),
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settle,
+    )
+
+    assert heard == [{"discovery": found, "accepts_forms": False}]
 
 
 async def test_only_the_settled_asks_discovery_goes_on() -> None:
@@ -513,6 +543,9 @@ async def test_moderation_reject_blanks_the_settlements() -> None:
     assert result.settlements == ()
 
 
+_ON_A_FORMS_CLIENT = {"discovery": a_discovery(), "accepts_forms": True}
+
+
 class _FakeIndex:
     def __init__(self, index, place_bound_types) -> None:
         self._index = index
@@ -530,17 +563,17 @@ def test_settle_reads_the_index_each_turn() -> None:
 
     weather_pack = "openagrinet:WeatherObservation"
     index = _FakeIndex({("Weather", "Service"): (weather_pack,)}, frozenset())
-    settle = build_settle_asks(index, FormRegistry().contexts_for)
+    settle = build_settle_asks(index, FormRegistry())
     rain = an_ask(
         subject_categories=SubjectCategory.WEATHER,
         interaction_type=InteractionType.OBSERVE,
     )
 
-    assert settle((rain,)) == (AskSettlement(rain, _SETTLED),)
+    assert settle((rain,), **_ON_A_FORMS_CLIENT) == (AskSettlement(rain, _SETTLED),)
 
     index._place_bound_types = frozenset({weather_pack})
 
-    assert settle((rain,)) == (AskSettlement(rain, _NEEDS_PLACE),)
+    assert settle((rain,), **_ON_A_FORMS_CLIENT) == (AskSettlement(rain, _NEEDS_PLACE),)
 
 
 def _grievance_form(scheme: str, action: str) -> ActionSchema:
@@ -549,8 +582,7 @@ def _grievance_form(scheme: str, action: str) -> ActionSchema:
 
 
 def _settle_with_forms(*forms: ActionSchema) -> SettleAsks:
-    registry = FormRegistry(forms)
-    return build_settle_asks(_FakeIndex({}, frozenset()), registry.contexts_for)
+    return build_settle_asks(_FakeIndex({}, frozenset()), FormRegistry(forms))
 
 
 def test_the_registrys_forms_reach_settlement() -> None:
@@ -568,9 +600,33 @@ def test_the_registrys_forms_reach_settlement() -> None:
         interaction_type=InteractionType.OBSERVE,
     )
 
-    settlements = settle(numbered(complaint, rain))
+    settlements = settle(numbered(complaint, rain), **_ON_A_FORMS_CLIENT)
 
     assert [each.settlement for each in settlements] == [
         NeedsClarification(open_slots=(Slot(AskSlot.SCHEME, Missing()),)),
         _SETTLED,
     ]
+
+
+def test_a_forms_fields_are_slots_only_for_a_client_that_cannot_show_it() -> None:
+    """Wiring: the form comes from the registry, the provider from
+    discovery. What is asked, and in what order, is tested in
+    `tests/unit/core/settlement`."""
+
+    settle = build_settle_asks(_FakeIndex({}, frozenset()), build_grievance_forms())
+    complaint = an_ask(
+        subject_categories=SubjectCategory.GRIEVANCE,
+        interaction_type=InteractionType.ACT,
+        action=ProviderAction.SUPPORT,
+        scheme=Scheme(code="PM-KISAN", name="PM Kisan Samman Nidhi"),
+    )
+    discovery = a_discovery(discovered(complaint, capabilities=(CAPABILITY,)))
+
+    [on_text] = settle((complaint,), discovery=discovery, accepts_forms=False)
+    [on_forms] = settle((complaint,), discovery=discovery, accepts_forms=True)
+
+    assert [slot.name for slot in on_text.settlement.open_slots] == [
+        "grievance.category.code",
+        "grievance.description",
+    ]
+    assert on_forms.is_settled

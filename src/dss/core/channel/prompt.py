@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 
-from dss.core.forms.models import FormSubmission
+from dss.core.forms.models import FormSubmission, label_for
 from dss.core.intent.models import Ask, ResolvedPlace, Scheme
 from dss.core.planner.markers import (
     CONVERSATION,
@@ -229,10 +229,14 @@ def _render_awaiting(ask_evidence: AskEvidence) -> list[str]:
 
 
 def _render_unsettled(ask_evidence: AskEvidence) -> list[str]:
-    """Only the first open slot: the farmer is asked one thing per turn."""
+    """A slot intent reads is asked alone, one per turn. A form's fields come
+    as a group settlement already picked, and are asked together."""
 
     category = ask_evidence.ask.subject_category
     match ask_evidence.outcome:
+        case NeedsClarification(open_slots=(first, *_) as fields) if first.field:
+            briefs = "; ".join(_field_brief(slot) for slot in fields)
+            return [f"Ask the farmer ({category}) for: {briefs}"]
         case NeedsClarification(open_slots=(first, *_)):
             return [f"Ask the farmer ({category}): {_slot_brief(first)}"]
         case CannotServe(slot=Slot(state=Unservable(value=value, reason=reason))):
@@ -241,6 +245,16 @@ def _render_unsettled(ask_evidence: AskEvidence) -> list[str]:
             )
             return [f"Cannot serve this ({category}): {why}"]
     return []
+
+
+def _field_brief(slot: Slot) -> str:
+    """The label and choices come from the pack, never from the farmer."""
+
+    label = label_for(slot.name)
+    choices = slot.field.allowed_values if slot.field else ()
+    if not choices:
+        return label
+    return f"{label} (one of {', '.join(str(choice) for choice in choices)})"
 
 
 # `!r` quotes the value and escapes a line break: these are the farmer's own

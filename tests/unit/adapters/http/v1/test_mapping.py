@@ -117,13 +117,25 @@ def test_the_response_cap_reaches_the_turn(a_body):
     assert turn.response_max_chars == 1200
 
 
-def test_no_response_block_means_no_cap(a_body, omit):
+def test_no_response_block_means_no_cap_and_forms_shown(a_body, omit):
+    """An older caller that sends no block gets the form, as before."""
+
     body = a_body()
     body["message"]["attributes"].pop("response")
 
     turn = mapping.to_user_turn(schema.TurnRequest.model_validate(body))
 
     assert turn.response_max_chars is None
+    assert turn.accepts_forms is True
+
+
+def test_a_caller_that_cannot_show_forms_says_so(a_body):
+    body = a_body()
+    body["message"]["attributes"]["response"]["acceptsForms"] = False
+
+    turn = mapping.to_user_turn(schema.TurnRequest.model_validate(body))
+
+    assert turn.accepts_forms is False
 
 
 NETWORK_SENDER_ID = "consumer.oan.dev"

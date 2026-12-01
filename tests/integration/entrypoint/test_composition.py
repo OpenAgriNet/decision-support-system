@@ -41,6 +41,7 @@ from dss.entrypoint.composition.schema_packs import (
 from dss.orchestration.orchestrator import Orchestrator
 from dss.ports.turn import TurnRunner
 from tests.support.asks import an_ask
+from tests.support.discovery import a_discovery
 
 SCHEMA_PACKS_FIXTURE_ROOT = (
     Path(__file__).parents[1]
@@ -135,7 +136,9 @@ def test_with_no_packs_every_ask_settles(tmp_path: Path) -> None:
         interaction_type=InteractionType.OBSERVE,
     )
 
-    assert settle((rain,)) == (AskSettlement(rain, Settled(Frame(slots=()))),)
+    assert settle((rain,), discovery=a_discovery(), accepts_forms=True) == (
+        AskSettlement(rain, Settled(Frame(slots=()))),
+    )
 
 
 def test_the_network_refuses_to_boot_with_no_packs(tmp_path: Path) -> None:

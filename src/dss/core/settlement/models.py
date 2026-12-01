@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from dss.core.forms.models import ActionField
 from dss.core.intent.models import Ask
 from dss.core.shared.models import ProviderAction
 
@@ -100,6 +101,8 @@ type SlotState = Resolved[Any] | Ambiguous[Any] | Unresolved | Missing | Unserva
 class Slot:
     name: SlotName
     state: SlotState
+    # A form field's source and rules. None for a slot intent reads.
+    field: ActionField | None = None
 
 
 @dataclass(frozen=True)

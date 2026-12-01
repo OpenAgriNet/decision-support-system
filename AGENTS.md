@@ -24,6 +24,8 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   `form` item, and a form handed back is a `form_error` item. A form may list
   `actions` (buttons beside submit); a press is the `form` item sent back
   with `action` set and no values, run on its own path (ADR-0026). Today only Resend OTP, on an OTP init form.
+  A client that can only show text sends `message.attributes.response.acceptsForms: false`
+  (default `true`) and is asked for the form's fields as questions instead.
 - Async concurrency: anyio
 - Dependency injection: Pydantic
 - Package manager: uv
@@ -81,7 +83,7 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   the ranking, never the turn. Unset
   (the default), no ranking applies anywhere.
 - Settlement: after intent and discovery, beside moderation (ADR-0023,
-  ADR-0026, proposed), code checks that each ask has the facts it
+  ADR-0027, proposed), code checks that each ask has the facts it
   needs, before any provider is called. Discovery searches every ask; only
   the settled asks' discovery goes on, so the planner never sees an
   unsettled one. Each fact
@@ -91,7 +93,11 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   the answers to the other asks; a scheme with no form here is not served.
   The intent model returns each ask's
   `action`: `support`, `status`, `unclear` or nothing, and only `unclear` is
-  asked. Settlement keeps no state: the reply comes back in the history.
+  asked. For a text-only client, a form's fields become slots too, from the
+  form's `ActionSchema` (fixed from the schema, provider from discovery,
+  farmer from the farmer), asked a group at a time: what init does not need,
+  then what it needs, then the OTP. Settlement keeps no state yet: the reply
+  comes back in the history.
 - Session state: Redis (ADR-0022), through `redis` (redis-py). A `SessionStore`
   (orchestration) over a plain `KeyValueStore` port: `get`, `set` with a time
   to live, and redis-py's single-server lock (not Redlock), ownerless, with

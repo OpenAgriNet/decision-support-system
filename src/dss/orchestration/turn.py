@@ -222,7 +222,9 @@ async def run_turn(  # noqa: PLR0913
             discover_providers=discover_providers,
             now=now or datetime.now(UTC),
         )
-        settlements = settle_each_ask(intent, turn, settle_asks=settle_asks)
+        settlements = settle_each_ask(
+            intent, turn, settle_asks=settle_asks, discovery=discovery_of_every_ask
+        )
         discovery = _discovery_of_settled_asks(discovery_of_every_ask, settlements)
 
     async def run_moderation() -> None:

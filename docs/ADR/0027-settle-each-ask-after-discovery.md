@@ -1,4 +1,4 @@
-# ADR-0026: Settle Each Ask After Discovery
+# ADR-0027: Settle Each Ask After Discovery
 
 - **Status:** PROPOSED
 - **Date:** 2026-11-30

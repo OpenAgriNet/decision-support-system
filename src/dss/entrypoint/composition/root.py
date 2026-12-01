@@ -656,7 +656,7 @@ class _NoPacks:
 
 def _settle_asks(packs: SchemaPacks | None, forms: FormRegistry) -> SettleAsks:
     index = _NoPacks() if packs is None else packs.cache
-    return build_settle_asks(index, forms.contexts_for)
+    return build_settle_asks(index, forms)
 
 
 def _network(

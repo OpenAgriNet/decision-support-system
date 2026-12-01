@@ -3,7 +3,7 @@
 - **Status:** PROPOSED
 - **Date:** 2026-11-05
 - **Deciders:** DSS implementation
-- **Amended by:** ADR-0026 (each ask is settled after discovery)
+- **Amended by:** ADR-0027 (each ask is settled after discovery)
 
 ---
 
