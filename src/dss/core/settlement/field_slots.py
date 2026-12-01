@@ -3,10 +3,19 @@ for them in text. Each field's source says who fills it."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
-from dss.core.forms.models import ActionField, ActionSchema, FieldSource, JsonScalar
+from dss.core.forms.models import (
+    ActionField,
+    ActionSchema,
+    FieldSource,
+    FieldValue,
+    FormContext,
+    FormSubmission,
+    JsonScalar,
+)
 from dss.core.forms.service import breaks_its_rules, provider_value
+from dss.core.intent.models import AskId
 from dss.core.provider_discovery.models import ProviderCapability
 from dss.core.settlement.models import Missing, Resolved, Slot, SlotState
 
@@ -50,3 +59,35 @@ def _is_usable(field: ActionField, value: JsonScalar | None) -> bool:
     """A value that breaks the field's rules is asked again, as on the form."""
 
     return value is not None and not breaks_its_rules(field, str(value))
+
+
+def text_form_id(ask_id: AskId) -> str:
+    """A text journey's form is never offered, so its ask names it."""
+
+    return f"ask:{ask_id}"
+
+
+def submission_from_slots(
+    context: FormContext,
+    slots: Sequence[Slot],
+    *,
+    form_id: str,
+    submission_id: str,
+) -> FormSubmission:
+    """The form as the farmer would have sent it: their resolved fields only.
+    Fixed and provider fields are filled again when the call is built."""
+
+    return FormSubmission(
+        form_id=form_id,
+        context=context,
+        submission_id=submission_id,
+        values=tuple(
+            FieldValue(name=slot.name, value=str(slot.state.value))
+            for slot in slots
+            if _is_the_farmers(slot) and isinstance(slot.state, Resolved)
+        ),
+    )
+
+
+def _is_the_farmers(slot: Slot) -> bool:
+    return slot.field is not None and slot.field.source is FieldSource.FARMER
