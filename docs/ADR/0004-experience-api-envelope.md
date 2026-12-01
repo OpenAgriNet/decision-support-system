@@ -143,3 +143,6 @@ components.
   form back: with the fields to fix, or with none when the provider could not
   take it. One cause, `provider_rejected`, the first on which `error.retryable`
   is false. Spec: `docs/.agent/specs/205-farmer-submits-the-form.md`.
+- **2026-12-01.** A form field's `kind` gains `date`: a date picker whose
+  value is `YYYY-MM-DD`, always with a pattern. One more value in an open
+  set; the shape is unchanged. ADR-0027.

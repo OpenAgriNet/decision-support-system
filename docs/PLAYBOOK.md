@@ -529,8 +529,11 @@ referral and then the form, and the turn waits for the farmer:
 
 On SSE the text streams as `claim.delta` frames and the form arrives whole in
 its own `claim.completed`, after the text's. A field is flat: its rules sit on
-it. `kind` is `text`, `textarea`, `select` or `secret`. Nothing about PII is
-sent.
+it. `kind` is `text`, `textarea`, `select`, `secret` or `date`. A `date` is a
+date picker whose value is `YYYY-MM-DD`, such as PM-KISAN status's
+`{"name": "case.filedOn", "label": "Case filed on", "kind": "date", "required": true,
+"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "options": []}`. An app that knows no
+`date` draws it as text and checks the pattern. Nothing about PII is sent.
 
 ## Submitting the form
 
