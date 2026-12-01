@@ -1197,7 +1197,7 @@ async def test_a_text_turn_keeps_its_asks_in_the_session() -> None:
     await _collect(orch)
 
     (kept,) = _saved_state(store).asks
-    assert kept.is_open
+    assert kept.status is AskStatus.OPEN
     fields = {field.name: field for field in kept.fields}
     assert fields["grievance.description"].input_state is InputState.ASKED
     assert fields["enrolmentId"].input_state is InputState.PENDING
@@ -1292,7 +1292,7 @@ async def test_a_dropped_journey_is_kept_closed_in_the_session() -> None:
     await _collect(orch)
 
     (kept,) = _saved_state(store).asks
-    assert kept.status is AskStatus.DROPPED and not kept.is_open
+    assert kept.status is AskStatus.DROPPED
 
 
 async def test_an_ask_closed_on_an_earlier_turn_stays_in_the_session() -> None:

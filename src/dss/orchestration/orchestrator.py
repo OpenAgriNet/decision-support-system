@@ -89,7 +89,7 @@ from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import DiscoveryResult
 from dss.core.redaction.turn import texts_of, with_texts
 from dss.core.redaction.visibility import StreamReveal, Visibility
-from dss.core.settlement.ask_state import StoredAsk, store_ask
+from dss.core.settlement.ask_state import AskStatus, StoredAsk, store_ask
 from dss.core.settlement.models import AskSettlement, NeedsClarification, Settlement
 from dss.core.shared.models import (
     Cause,
@@ -794,7 +794,7 @@ def _asks_to_keep(settlements: Sequence[AskSettlement]) -> tuple[StoredAsk, ...]
 def _closed_asks_of(stored: Sequence[StoredAsk]) -> tuple[StoredAsk, ...]:
     """Kept as they are: a turn never reopens or rewrites a closed ask."""
 
-    return tuple(ask for ask in stored if not ask.is_open)
+    return tuple(ask for ask in stored if ask.status is not AskStatus.OPEN)
 
 
 def _asked_this_turn(settlement: Settlement) -> frozenset[str]:

@@ -58,12 +58,6 @@ class StoredAsk(BaseModel):
     fields: tuple[StoredField, ...] = ()
     status: AskStatus = AskStatus.SETTLED
 
-    @property
-    def is_open(self) -> bool:
-        """Picked up again on a later turn."""
-
-        return self.status is AskStatus.OPEN
-
 
 def store_ask(
     ask: Ask,
@@ -141,7 +135,7 @@ def join_open_asks(
     the message names no ask of its own (a bare reply), and waits otherwise:
     asking for its fields beside an unrelated question would nag."""
 
-    stored_open = [ask for ask in stored if ask.is_open]
+    stored_open = [ask for ask in stored if ask.status is AskStatus.OPEN]
     matches = {ask.id: _find_same(ask, stored_open) for ask in new_asks}
     named = [match for match in matches.values() if match is not None]
     reading_by_number = {reading.number: reading.status for reading in readings}
@@ -207,7 +201,7 @@ def brief_open_asks(stored: Sequence[StoredAsk]) -> tuple[OpenAskBrief, ...]:
     """Numbered as `join_open_asks` reads intent's answer. Labels only: the
     farmer's values never reach the model."""
 
-    stored_open = [ask for ask in stored if ask.is_open]
+    stored_open = [ask for ask in stored if ask.status is AskStatus.OPEN]
     return tuple(
         _brief(number, open_ask) for number, open_ask in enumerate(stored_open, start=1)
     )

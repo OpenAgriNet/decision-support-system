@@ -105,16 +105,20 @@ def test_the_session_keeps_its_asks_through_json() -> None:
 
 
 def test_an_ask_saved_waiting_on_its_fields_is_open() -> None:
-    assert store_ask(_COMPLAINT, _FIELDS, is_settled=False).is_open
+    stored = store_ask(_COMPLAINT, _FIELDS, is_settled=False)
+
+    assert stored.status is AskStatus.OPEN
 
 
 def test_a_settled_ask_or_one_with_no_form_is_not_open() -> None:
     """Only a form journey is picked up again; any other ask is read again
     from the history, as before."""
 
-    assert not store_ask(_COMPLAINT, _FIELDS, is_settled=True).is_open
+    settled = store_ask(_COMPLAINT, _FIELDS, is_settled=True)
+    assert settled.status is AskStatus.SETTLED
     place = Slot("place", Resolved("Pune"))
-    assert not store_ask(_COMPLAINT, (place,), is_settled=False).is_open
+    no_form = store_ask(_COMPLAINT, (place,), is_settled=False)
+    assert no_form.status is AskStatus.SETTLED
 
 
 _PM_KISAN = Scheme(code="PM-KISAN", name="PM Kisan Samman Nidhi")
@@ -257,7 +261,7 @@ def test_a_dropped_ask_is_closed_as_dropped() -> None:
 
     (closed,) = joined.dropped
     assert joined.asks == () and joined.open_asks == ()
-    assert closed.status is AskStatus.DROPPED and not closed.is_open
+    assert closed.status is AskStatus.DROPPED
 
 
 def test_a_reading_for_a_number_not_listed_is_ignored() -> None:
