@@ -81,11 +81,10 @@ Fields: option 1. Time limit: option 1.
   breaks them is asked again. A journey that continues joins the turn with
   its values. One that waits stays in the session, untouched: asking for its
   fields beside every other question would nag. One that is dropped is
-  closed as `dropped`. Code backs intent up: a new ask with the same
-  category, interaction, scheme and action is that journey, so a repeat
-  never starts a second one; and with nothing said of it, a message with no
-  ask of its own (a bare reply) continues the journey. Other asks (weather,
-  prices) are read again from the history, as before.
+  closed as `dropped`. One intent says nothing of waits. Code does not
+  second-guess intent: it only looks each ask up by id and applies what
+  intent said. Other asks (weather, prices) are read again from the
+  history, as before.
 - **A session lives one hour**, was 180 seconds. One key, forms included.
 
 ## 5. Consequences

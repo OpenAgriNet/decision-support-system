@@ -493,8 +493,8 @@ _OPEN_COMPLAINT = StoredAsk(
 
 
 async def test_a_reply_goes_on_with_the_sessions_open_ask() -> None:
-    """ "PMK1234" names no ask of its own. The open complaint is searched and
-    settled, with the values it already has."""
+    """Intent says the reply continues ask 4: it is searched and settled with
+    the values it already has."""
 
     discovery = _FakeDiscovery()
     heard: list[dict[str, object]] = []
@@ -505,7 +505,13 @@ async def test_a_reply_goes_on_with_the_sessions_open_ask() -> None:
 
     result = await run_turn(
         _turn("PMK1234"),
-        intent_llm=_FakeIntentLLM(IntentClassification()),
+        intent_llm=_FakeIntentLLM(
+            IntentClassification(
+                open_ask_updates=(
+                    OpenAskUpdate(ask_id=4, status=OpenAskStatus.CONTINUES),
+                )
+            )
+        ),
         moderation_llm=_FakeModerationLLM(),
         prompts=FakePromptProvider(),
         policies=[],

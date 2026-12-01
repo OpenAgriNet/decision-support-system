@@ -22,7 +22,7 @@ from dss.core.settlement.ask_state import (
     StoredAsk,
     StoredField,
     brief_open_asks,
-    join_open_asks,
+    apply_open_ask_updates,
     reveal_values,
     store_ask,
 )
@@ -154,77 +154,45 @@ _RAIN = an_ask(
 )
 
 
-def test_a_new_ask_like_an_open_one_goes_on_with_its_values() -> None:
-    again = _kisan_complaint(0)
-
-    joined = join_open_asks((again,), (_open(_kisan_complaint(3), enrolmentId="PMK1"),))
-
-    assert joined.asks == (again.model_copy(update={"id": 3}),)
-    assert joined.values_by_ask == {3: {"enrolmentId": "PMK1"}}
-
-
 def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
     """Asking for the complaint's fields on every other question would nag."""
 
     waiting = _open(_kisan_complaint(0))
 
-    joined = join_open_asks((_RAIN,), (waiting,))
+    joined = apply_open_ask_updates((_RAIN,), (waiting,))
 
     assert [ask.subject_category for ask in joined.asks] == ["Weather"]
     assert joined.open_asks == (waiting,)
 
 
-def test_a_message_with_no_ask_of_its_own_goes_on_with_the_open_ask() -> None:
-    """A bare reply ("PMK1234", "hello") names nothing new."""
+def test_an_open_ask_intent_says_nothing_of_waits() -> None:
+    """Intent decides. Code does not guess a bare reply into a journey."""
 
-    joined = join_open_asks((), (_open(_kisan_complaint(5), enrolmentId="PMK1"),))
+    waiting = _open(_kisan_complaint(5), enrolmentId="PMK1")
+
+    joined = apply_open_ask_updates((), (waiting,))
+
+    assert joined.asks == ()
+    assert joined.open_asks == (waiting,)
+
+
+def test_an_open_ask_intent_says_continues_joins_with_its_stored_values() -> None:
+    """ "ok go on": nothing new to read, the journey goes on."""
+
+    joined = apply_open_ask_updates(
+        (),
+        (_open(_kisan_complaint(5), enrolmentId="PMK1"),),
+        updates=(_update(5, OpenAskStatus.CONTINUES),),
+    )
 
     assert [(ask.id, ask.scheme) for ask in joined.asks] == [(5, _PM_KISAN)]
     assert joined.values_by_ask == {5: {"enrolmentId": "PMK1"}}
-    assert joined.open_asks == ()
-
-
-def test_a_question_about_the_scheme_is_not_the_complaint() -> None:
-    """ "Full form of PM-KISAN" names the scheme, but wants an answer."""
-
-    question = an_ask(
-        id=0,
-        subject_categories=SubjectCategory.GRIEVANCE,
-        interaction_type=InteractionType.ADVISE,
-        scheme=_PM_KISAN,
-    )
-
-    joined = join_open_asks((question,), (_open(_kisan_complaint(0)),))
-
-    assert [ask.interaction_type for ask in joined.asks] == [InteractionType.ADVISE]
-    assert len(joined.open_asks) == 1
-
-
-def test_a_guessed_scheme_is_the_same_scheme() -> None:
-    guessed = _kisan_complaint(0).model_copy(
-        update={"scheme": GuessedScheme(scheme=_PM_KISAN)}
-    )
-
-    joined = join_open_asks((guessed,), (_open(_kisan_complaint(0)),))
-
-    assert joined.open_asks == ()
 
 
 def test_an_ask_that_is_not_open_does_not_join() -> None:
     closed = StoredAsk(ask=_kisan_complaint(0), status=AskStatus.SETTLED)
 
-    assert join_open_asks((), (closed,)).asks == ()
-
-
-def test_another_scheme_is_another_ask() -> None:
-    pmfby = Scheme(code="PMFBY", name="Fasal Bima")
-
-    joined = join_open_asks(
-        (_kisan_complaint(0, scheme=pmfby),), (_open(_kisan_complaint(0)),)
-    )
-
-    assert [ask.scheme for ask in joined.asks] == [pmfby]
-    assert len(joined.open_asks) == 1
+    assert apply_open_ask_updates((), (closed,)).asks == ()
 
 
 def _update(ask_id: int, status: OpenAskStatus) -> OpenAskUpdate:
@@ -234,7 +202,7 @@ def _update(ask_id: int, status: OpenAskStatus) -> OpenAskUpdate:
 def test_intent_says_an_open_ask_goes_on_beside_a_new_question() -> None:
     """ "PMK1234, and will it rain?" """
 
-    joined = join_open_asks(
+    joined = apply_open_ask_updates(
         (_RAIN,),
         (_open(_kisan_complaint(0)),),
         updates=(_update(0, OpenAskStatus.CONTINUES),),
@@ -246,19 +214,8 @@ def test_intent_says_an_open_ask_goes_on_beside_a_new_question() -> None:
     ]
 
 
-def test_intent_says_an_open_ask_waits_on_a_message_with_no_ask() -> None:
-    """ "ok thanks" names nothing, but it is no reply either."""
-
-    waiting = _open(_kisan_complaint(0))
-
-    joined = join_open_asks((), (waiting,), updates=(_update(0, OpenAskStatus.WAITS),))
-
-    assert joined.asks == ()
-    assert joined.open_asks == (waiting,)
-
-
 def test_a_dropped_ask_is_closed_as_dropped() -> None:
-    joined = join_open_asks(
+    joined = apply_open_ask_updates(
         (), (_open(_kisan_complaint(0)),), updates=(_update(0, OpenAskStatus.DROPPED),)
     )
 
@@ -268,11 +225,11 @@ def test_a_dropped_ask_is_closed_as_dropped() -> None:
 
 
 def test_an_update_for_an_ask_not_open_is_ignored() -> None:
-    joined = join_open_asks(
+    joined = apply_open_ask_updates(
         (), (_open(_kisan_complaint(0)),), updates=(_update(7, OpenAskStatus.DROPPED),)
     )
 
-    assert len(joined.asks) == 1
+    assert joined.dropped == () and len(joined.open_asks) == 1
 
 
 def test_intent_is_told_each_open_ask_by_id_and_fields_never_values() -> None:
@@ -309,7 +266,7 @@ def test_a_new_ask_gets_an_id_no_ask_in_the_session_has() -> None:
 
     answered = StoredAsk(ask=_kisan_complaint(4), status=AskStatus.FULFILLED)
 
-    joined = join_open_asks((_RAIN,), (answered, _open(_kisan_complaint(2))))
+    joined = apply_open_ask_updates((_RAIN,), (answered, _open(_kisan_complaint(2))))
 
     assert [ask.id for ask in joined.asks] == [5]
 
@@ -322,27 +279,11 @@ def test_intent_values_join_a_continuing_asks_stored_ones() -> None:
         values=(ReadValue(field="enrolmentId", value="UP123456789"),),
     )
 
-    joined = join_open_asks((), (stored,), updates=(update,))
+    joined = apply_open_ask_updates((), (stored,), updates=(update,))
 
     assert joined.values_by_ask == {
         2: {"grievance.category.code": "G001", "enrolmentId": "UP123456789"}
     }
-
-
-def test_intent_values_reach_an_open_ask_the_message_named_again() -> None:
-    """ "My PM-KISAN complaint, ID UP123456789": a new ask that is ask 2."""
-
-    update = OpenAskUpdate(
-        ask_id=2,
-        status=OpenAskStatus.CONTINUES,
-        values=(ReadValue(field="enrolmentId", value="UP123456789"),),
-    )
-
-    joined = join_open_asks(
-        (_kisan_complaint(0),), (_open(_kisan_complaint(2)),), updates=(update,)
-    )
-
-    assert joined.values_by_ask == {2: {"enrolmentId": "UP123456789"}}
 
 
 def test_a_tagged_value_is_swapped_back_for_the_real_one() -> None:

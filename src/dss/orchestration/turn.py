@@ -48,8 +48,8 @@ from dss.core.provider_discovery.models import DiscoveryResult
 from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.settlement.ask_state import (
     StoredAsk,
+    apply_open_ask_updates,
     brief_open_asks,
-    join_open_asks,
     reveal_values,
 )
 from dss.core.settlement.models import AskSettlement
@@ -242,7 +242,7 @@ async def run_turn(  # noqa: PLR0913
         read = await _resolve_places(
             classification, turn, lookup=area_lookup, nearest_max_km=nearest_max_km
         )
-        joined = join_open_asks(
+        joined = apply_open_ask_updates(
             read.asks,
             session_asks,
             updates=reveal_values(classification.open_ask_updates, visibility),

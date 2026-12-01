@@ -100,9 +100,8 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   the turn's asks, each with one id for the session. Intent is told the open
   form journeys by id (fields, never values), returns whether the message
   continues, leaves waiting or drops each, and the values it gives; code
-  swaps tags back and checks each value against its field's rules. A new
-  ask with the same category, interaction, scheme and action is that
-  journey. Other asks
+  swaps tags back, checks each value against its field's rules, and applies
+  what intent said without second-guessing it. Other asks
   are read again from the history.
 - Session state: Redis (ADR-0022), through `redis` (redis-py). A `SessionStore`
   (orchestration) over a plain `KeyValueStore` port: `get`, `set` with a time

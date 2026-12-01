@@ -1223,7 +1223,8 @@ async def test_a_session_lives_one_hour() -> None:
 
 
 async def test_a_turn_picks_up_the_sessions_open_asks() -> None:
-    """The farmer says only "hello". The open complaint is asked again."""
+    """Intent says the message continues the open complaint: it is asked
+    again."""
 
     store = FakeKeyValueStore()
     complaint = an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE)
@@ -1237,7 +1238,9 @@ async def test_a_turn_picks_up_the_sessions_open_asks() -> None:
         return _asks_kisan_fields(asks)
 
     orch, _ = _build(
-        intent=IntentClassification(),
+        intent=IntentClassification(
+            open_ask_updates=(OpenAskUpdate(ask_id=0, status=OpenAskStatus.CONTINUES),)
+        ),
         discovery=_served_discovery(),
         plan=_FakePlan(_ANSWERED_EVIDENCE),
         compose=_FakeCompose("What went wrong, and what happened?"),

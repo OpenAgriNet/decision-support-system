@@ -119,116 +119,71 @@ def _kept_value(slot: Slot) -> JsonScalar | None:
 
 @dataclass(frozen=True)
 class JoinedAsks:
-    """The turn's asks, with the open ones it picks up among them, ids unique
-    in the turn."""
+    """The turn's asks, with the open ones intent says go on among them."""
 
     asks: tuple[Ask, ...]
-    # The values each ask already has for its form fields, by turn id.
+    # The values each ask already has for its form fields, by its id.
     values_by_ask: Mapping[AskId, Mapping[str, JsonScalar]]
-    # Open asks this turn leaves alone. Kept as they are, for a later turn.
+    # Open asks intent says wait, or says nothing of. Kept as they are.
     open_asks: tuple[StoredAsk, ...]
     # Open asks the farmer gave up, closed as dropped.
     dropped: tuple[StoredAsk, ...]
 
 
-def join_open_asks(
+def apply_open_ask_updates(
     new_asks: Sequence[Ask],
-    stored: Sequence[StoredAsk],
+    session_asks: Sequence[StoredAsk],
     *,
     updates: Sequence[OpenAskUpdate] = (),
 ) -> JoinedAsks:
-    """`updates` are intent's, one per open ask, by the ask's id. A new ask
-    that is an open one goes on with its stored values, whatever intent read.
-    An open ask intent said nothing of goes on when the message names no ask
-    of its own (a bare reply), and waits otherwise: asking for its fields
-    beside an unrelated question would nag."""
+    """Intent decides what the message means for each open ask (`updates`, by
+    the ask's id); this only looks each one up and applies it. One that
+    continues joins the turn with its stored values and this turn's on top.
+    One intent says nothing of waits."""
 
-    stored_open = [ask for ask in stored if ask.status is AskStatus.OPEN]
-    matches = {ask.id: _find_same(ask, stored_open) for ask in new_asks}
-    named = [match for match in matches.values() if match is not None]
-    update_by_id = {update.ask_id: update for update in updates}
     status_by_id = {update.ask_id: update.status for update in updates}
-    statuses = [
-        _status_of(
-            status_by_id.get(open_ask.ask.id),
-            is_named=open_ask in named,
-            has_new_asks=bool(new_asks),
-        )
-        for open_ask in stored_open
-    ]
-    with_status = list(zip(stored_open, statuses, strict=True))
-    going_on = [
-        open_ask
-        for open_ask, status in with_status
-        if status is OpenAskStatus.CONTINUES and open_ask not in named
-    ]
-    numbered = _with_session_ids(new_asks, matches, stored=stored)
-    return JoinedAsks(
-        asks=(*numbered, *(open_ask.ask for open_ask in going_on)),
-        values_by_ask={
-            **{
-                ask.id: _values_with(match, update_by_id.get(match.ask.id))
-                for ask, match in zip(numbered, matches.values(), strict=True)
-                if match is not None
-            },
-            **{
-                open_ask.ask.id: _values_with(
-                    open_ask, update_by_id.get(open_ask.ask.id)
-                )
-                for open_ask in going_on
-            },
-        },
-        open_asks=tuple(
+    values_by_id = {update.ask_id: update.values for update in updates}
+    open_asks = [ask for ask in session_asks if ask.status is AskStatus.OPEN]
+
+    def with_status(status: OpenAskStatus) -> list[StoredAsk]:
+        return [
             open_ask
-            for open_ask, status in with_status
-            if status is OpenAskStatus.WAITS
+            for open_ask in open_asks
+            if status_by_id.get(open_ask.ask.id, OpenAskStatus.WAITS) is status
+        ]
+
+    going_on = with_status(OpenAskStatus.CONTINUES)
+    return JoinedAsks(
+        asks=(
+            *_with_session_ids(new_asks, session_asks=session_asks),
+            *(open_ask.ask for open_ask in going_on),
         ),
+        values_by_ask={
+            open_ask.ask.id: {
+                **_values_of(open_ask),
+                **{read.field: read.value for read in values_by_id[open_ask.ask.id]},
+            }
+            for open_ask in going_on
+        },
+        open_asks=tuple(with_status(OpenAskStatus.WAITS)),
         dropped=tuple(
-            _closed_as_dropped(open_ask)
-            for open_ask, status in with_status
-            if status is OpenAskStatus.DROPPED
+            open_ask.model_copy(update={"status": AskStatus.DROPPED})
+            for open_ask in with_status(OpenAskStatus.DROPPED)
         ),
     )
 
 
 def _with_session_ids(
-    new_asks: Sequence[Ask],
-    matches: Mapping[AskId, StoredAsk | None],
-    *,
-    stored: Sequence[StoredAsk],
+    new_asks: Sequence[Ask], *, session_asks: Sequence[StoredAsk]
 ) -> tuple[Ask, ...]:
-    """Ids hold for the whole session. A new ask that is an open one takes its
-    id; any other takes the next id no stored ask has."""
+    """Ids hold for the whole session: a new ask takes the next id no stored
+    ask has, so intent can name it on any later turn."""
 
-    next_free = max((stored_ask.ask.id for stored_ask in stored), default=-1) + 1
-    unmatched = [ask for ask in new_asks if matches[ask.id] is None]
-    fresh_ids = {
-        ask.id: AskId(next_free + position) for position, ask in enumerate(unmatched)
-    }
+    next_free = max((stored.ask.id for stored in session_asks), default=-1) + 1
     return tuple(
-        ask.model_copy(update={"id": _session_id(ask, matches[ask.id], fresh_ids)})
-        for ask in new_asks
+        ask.model_copy(update={"id": AskId(next_free + position)})
+        for position, ask in enumerate(new_asks)
     )
-
-
-def _session_id(
-    ask: Ask, match: StoredAsk | None, fresh_ids: Mapping[AskId, AskId]
-) -> AskId:
-    return match.ask.id if match is not None else fresh_ids[ask.id]
-
-
-def _status_of(
-    reading: OpenAskStatus | None, *, is_named: bool, has_new_asks: bool
-) -> OpenAskStatus:
-    if is_named:
-        return OpenAskStatus.CONTINUES
-    if reading is not None:
-        return reading
-    return OpenAskStatus.WAITS if has_new_asks else OpenAskStatus.CONTINUES
-
-
-def _closed_as_dropped(open_ask: StoredAsk) -> StoredAsk:
-    return open_ask.model_copy(update={"status": AskStatus.DROPPED})
 
 
 def brief_open_asks(stored: Sequence[StoredAsk]) -> tuple[OpenAskBrief, ...]:
@@ -260,29 +215,6 @@ def _brief(open_ask: StoredAsk) -> OpenAskBrief:
     )
 
 
-def _find_same(ask: Ask, stored_open: Sequence[StoredAsk]) -> StoredAsk | None:
-    return next(
-        (
-            open_ask
-            for open_ask in stored_open
-            if _identity(open_ask.ask) == _identity(ask)
-        ),
-        None,
-    )
-
-
-def _identity(ask: Ask) -> tuple[object, ...]:
-    """Everything that says which request an ask is. Place and subject words
-    are left out: a later turn may say them differently."""
-
-    return (
-        ask.subject_category,
-        ask.interaction_type,
-        _scheme_identity(ask.scheme),
-        ask.action,
-    )
-
-
 def _scheme_identity(
     scheme: Scheme | GuessedScheme | UnlistedScheme | None,
 ) -> str | None:
@@ -293,16 +225,6 @@ def _scheme_identity(
             return name
         case None:
             return None
-
-
-def _values_with(
-    stored: StoredAsk, update: OpenAskUpdate | None
-) -> Mapping[str, JsonScalar]:
-    """The stored values, with what intent read this turn on top. Settlement
-    checks each against its field's rules."""
-
-    read = {} if update is None else {item.field: item.value for item in update.values}
-    return {**_values_of(stored), **read}
 
 
 def reveal_values(
