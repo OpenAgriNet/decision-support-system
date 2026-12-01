@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+- A form field the pack types as a date (`format: date`) is sent with
+  `kind: "date"`, so an app can show a date picker; its value is
+  `YYYY-MM-DD`. A date field always carries a pattern, the ISO one when the
+  pack gives none, and is not moderated. Other pack formats stay text
+  (#198, ADR-0027)
+
 ### Changed
 - A provider call's tries are now `dss.http.post` spans, one per try, under
   `dss.select`, `dss.init`, `dss.support` or `dss.status`. They were
