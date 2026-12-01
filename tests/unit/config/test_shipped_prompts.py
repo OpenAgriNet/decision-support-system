@@ -18,10 +18,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
+from dss.config.capability_tools_service import (
+    CapabilityToolsService,
+    build_capability_tools_service,
+)
 from dss.config.prompt_service import PromptService, build_prompt_service
 from dss.core.forms.models import FormContext, FormReference
 from dss.core.intent.models import (
+    ClassifiedAsk,
     InteractionType,
     Scheme,
     SchemeEntry,
@@ -40,13 +46,19 @@ def _service() -> PromptService:
     return build_prompt_service(_REPO_ROOT / "configs" / "prompts.yaml")
 
 
+def _capability_tools() -> CapabilityToolsService:
+    return build_capability_tools_service(_REPO_ROOT / "capability_tools")
+
+
 def _intent_prompt(
     history: tuple[ConversationMessage, ...] = (),
     schemes: tuple[SchemeEntry, ...] = (),
+    *,
+    lang: str = "en",
 ) -> str:
     return _service().get_prompt(
         PromptIdentifier.INTENT,
-        lang=LanguageTag("en"),
+        lang=LanguageTag(lang),
         placeholder_values={
             "categories": ", ".join(c.value for c in SubjectCategory),
             "interactions": ", ".join(i.value for i in InteractionType),
@@ -69,6 +81,7 @@ def _planner_prompt(**overrides) -> str:
         "guidance_section": guidance_section(()),
         "asks_section": asks_section(()),
         "answers_section": answers_section({}),
+        "today": "2026-11-23 (Monday)",
     } | overrides
     return _service().get_prompt(
         PromptIdentifier.PLANNER, lang=LanguageTag("en"), placeholder_values=kwargs
@@ -211,7 +224,7 @@ def test_intent_prompt_asks_for_the_place_name_in_english() -> None:
 
     prompt = _intent_prompt()
 
-    assert "place_name" in prompt
+    assert "place:" in prompt
     assert "English" in prompt
 
 
@@ -229,7 +242,7 @@ def test_intent_prompt_asks_the_model_to_flag_a_carried_place() -> None:
     labelled as named this turn.
     """
 
-    assert "place_from_history" in _intent_prompt()
+    assert "from_history" in _intent_prompt()
 
 
 def test_intent_prompt_carries_only_a_place_the_user_said() -> None:
@@ -345,25 +358,34 @@ def test_intent_prompt_keeps_the_subject_in_the_user_s_own_words() -> None:
     assert "Copy the user's own words" in _intent_prompt()
 
 
+@pytest.mark.parametrize("lang", ["en", "hi"])
+def test_intent_prompt_names_fields_as_the_model_writes_them(lang: str) -> None:
+    """The model is sent short field names. A prompt that explains the long
+    one explains a field the model cannot see."""
+
+    prompt = _intent_prompt(lang=lang)
+
+    renamed = {
+        name: field.validation_alias
+        for name, field in ClassifiedAsk.model_fields.items()
+        if field.validation_alias
+    }
+    assert renamed
+    for name, written_as in renamed.items():
+        assert name not in prompt
+        assert str(written_as) in prompt
+
+
 def test_intent_hindi_demo_keeps_the_output_contract_in_english() -> None:
     """The output schema's tokens are English whatever the prompt's language:
     enum values, field names, and the instruction to transliterate places.
     Scheme names stay as the farmer would type them (acceptance criterion)."""
 
-    prompt = _service().get_prompt(
-        PromptIdentifier.INTENT,
-        lang=LanguageTag("hi"),
-        placeholder_values={
-            "categories": ", ".join(c.value for c in SubjectCategory),
-            "interactions": ", ".join(i.value for i in InteractionType),
-            "history": (),
-            "schemes": (),
-        },
-    )
+    prompt = _intent_prompt(lang="hi")
 
     for category in SubjectCategory:
         assert category.value in prompt
-    for field in ("place_name", "place_from_history", "agriculture_subjects"):
+    for field in ("place:", "from_history", "subject:"):
         assert field in prompt
     assert "PM-KISAN" in prompt
 
@@ -419,7 +441,77 @@ def test_composer_hindi_demo_keeps_the_citation_form() -> None:
     assert "[1]" in prompt
 
 
+def test_composer_prompt_gives_the_asked_place_latest_figure_first() -> None:
+    """A mandi price reply covers the asked market's whole district over a
+    week: the asked market's latest price answers, and other markets' prices
+    still do when it has none. Data for the nearest place or day is an
+    answer, not a "could not find it"."""
+
+    prompt = _composer_prompt().lower()
+    assert "latest figure for the place asked about" in prompt
+    assert "each other place's latest" in prompt
+    assert "name the place and the date of" in prompt
+    assert "nearest place or the nearest day" in prompt
+    assert "not even for a nearby place" in prompt
+
+
 # --- planner (moved from tests/unit/core/planner/test_prompt.py) -----------
+
+
+def _market_skill(lang: str) -> tuple[dict, str]:
+    """The planner's Market skill as the model would load it: frontmatter and
+    body."""
+
+    offered = _capability_tools().get_capability_tools(
+        LanguageTag(lang), {SubjectCategory.MARKET}
+    )
+    assert offered is not None
+    assert offered.names == ("market",)
+    text = (Path(offered.library_path) / "market" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    _, frontmatter, body = text.split("---\n", 2)
+    return yaml.safe_load(frontmatter), body
+
+
+@pytest.mark.parametrize("lang", ["en", "hi"])
+def test_a_market_turn_offers_the_planner_the_market_skill(lang: str) -> None:
+    """Without it the planner sends no window of its own and reads other
+    markets' prices as the wrong place."""
+
+    frontmatter, body = _market_skill(lang)
+
+    assert frontmatter["name"] == "market"
+    assert frontmatter["description"]
+    assert "validity" in body
+    assert "select_next" in body
+
+
+def test_the_hindi_market_skill_is_its_own() -> None:
+    _, body = _market_skill("hi")
+
+    assert "मंडी" in body
+
+
+def test_a_turn_about_anything_else_offers_the_planner_no_skill() -> None:
+    assert (
+        _capability_tools().get_capability_tools(
+            LanguageTag("en"), {SubjectCategory.CROP}
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("lang", ["en", "hi"])
+def test_the_planner_is_told_to_load_a_listed_skill_before_select(lang: str) -> None:
+    skills = _service().get_skills(PromptIdentifier.PLANNER, LanguageTag(lang))
+
+    assert any("load_capability" in skill.guidance for skill in skills)
+    assert all("{{" not in skill.guidance for skill in skills)
+
+
+def test_the_planner_is_told_today_to_work_out_the_days_asked_about() -> None:
+    assert "Today is 2026-11-23 (Monday)." in _planner_prompt()
 
 
 def test_planner_prompt_includes_identity() -> None:
@@ -475,6 +567,7 @@ def test_planner_hindi_demo_keeps_the_marker_names_in_english() -> None:
             "guidance_section": guidance_section(()),
             "asks_section": "",
             "answers_section": "",
+            "today": "2026-11-23 (Monday)",
         },
     )
 

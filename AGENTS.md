@@ -21,7 +21,9 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   `Accept` selects a single JSON body or the SSE stream. The composer always
   streams (ADR-0011) — SSE frames its pieces as `claim.delta`, JSON drains them.
   A form is a `form` content item, sent whole; the farmer sends it back as a
-  `form` item, and a form handed back is a `form_error` item.
+  `form` item, and a form handed back is a `form_error` item. A form may list
+  `actions` (buttons beside submit); a press is the `form` item sent back
+  with `action` set and no values, run on its own path (ADR-0026). Today only Resend OTP, on an OTP init form.
 - Async concurrency: anyio
 - Dependency injection: Pydantic
 - Package manager: uv
@@ -78,8 +80,11 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   `default` together (the registry's `or` filter), and a lookup failure costs
   the ranking, never the turn. Unset
   (the default), no ranking applies anywhere.
-- Settlement: right after intent, code checks that each ask has the facts it
-  needs, before any provider is searched for (ADR-0023, proposed). Each fact
+- Settlement: after intent and discovery, beside moderation (ADR-0023,
+  ADR-0026, proposed), code checks that each ask has the facts it
+  needs, before any provider is called. Discovery searches every ask; only
+  the settled asks' discovery goes on, so the planner never sees an
+  unsettled one. Each fact
   is a slot: action, scheme, place. Which slots an ask needs comes from its
   packs (place) and the form registry (scheme, action). An ask with a
   missing or unsure slot gets one question, worded by the composer, beside

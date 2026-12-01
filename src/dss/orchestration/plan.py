@@ -13,6 +13,7 @@ would merge the two components the design deliberately splits.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from datetime import date
 from typing import Protocol
 
 from pydantic_ai.models import Model
@@ -31,6 +32,7 @@ from dss.core.planner.prompt import (
     answers_section,
     asks_section,
     build_user_message,
+    format_day,
     guidance_section,
 )
 from dss.core.planner.validation import DomainSchema
@@ -39,7 +41,8 @@ from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.shared.models import TextQuery, TurnInput, UserTurn
 from dss.observability.stages import Stage
 from dss.observability.trace_log import log_external_response, trace_agent_call
-from dss.orchestration.planner import PlannerDeps, build_planner_agent
+from dss.orchestration.planner import PlannerDeps, build_planner_agent, utc_today
+from dss.ports.capability_tools import CapabilityToolProvider
 from dss.ports.invocation import CapabilityInvocation
 from dss.ports.prompts import PromptIdentifier, PromptProvider
 
@@ -74,6 +77,8 @@ def build_plan(  # noqa: PLR0913
     temperature: float = 0.0,
     timeout_seconds: float = 30.0,
     retries: int = 3,
+    today: Callable[[], date] = utc_today,
+    capability_tools: CapabilityToolProvider | None = None,
 ) -> Plan:
     """Bake in the per-deployment configuration; return the per-turn callable.
 
@@ -87,6 +92,9 @@ def build_plan(  # noqa: PLR0913
     turn's target language when the deployment configured a version for it —
     English otherwise. Skills ride with the prompt (configs/prompts.yaml), so
     the guidance and the agent's tools stay the pair the same reviewer shipped.
+
+    ``capability_tools`` offers the planner the Agent Skills for the turn's
+    intent categories (ADR-0025). Unset, it is offered none.
     """
 
     model_settings = {"temperature": temperature, "timeout": timeout_seconds}
@@ -114,6 +122,13 @@ def build_plan(  # noqa: PLR0913
             skills=skills,
             model=model,
             retries=retries,
+            capability_tools=(
+                capability_tools.get_capability_tools(
+                    turn.target_lang, discovery.asked_categories
+                )
+                if capability_tools is not None
+                else None
+            ),
             system_prompt=prompts.get_prompt(
                 PromptIdentifier.PLANNER,
                 lang=turn.target_lang,
@@ -124,6 +139,7 @@ def build_plan(  # noqa: PLR0913
                     "guidance_section": guidance_section(skills),
                     "asks_section": asks_section(asks, awaiting=frozenset(awaiting)),
                     "answers_section": answers_section(direct_answers),
+                    "today": format_day(today()),
                 },
             ),
         )
@@ -135,6 +151,7 @@ def build_plan(  # noqa: PLR0913
             invocation=invocation_for(turn),
             verdict=verdict,
             visibility=visibility,
+            today=today,
         )
         # Our own counter, so a run that fails after several paid round-trips
         # still reports them.

@@ -28,3 +28,12 @@ clones, and the **area index** (`src/dss/config/areas.csv`), which the
 - [`CONVENTIONS.md`](./CONVENTIONS.md) — naming, commits, git workflow
 - [`docs/DSS_ARCHITECTURE.md`](./docs/DSS_ARCHITECTURE.md) — boundary and open items
 - [`docs/ADR/`](./docs/ADR) — accepted decisions
+
+
+
+## License
+
+Copyright (c) Centre for Open Societal Systems (COSS).
+
+This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+See LICENSE for the full text.

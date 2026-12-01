@@ -15,6 +15,7 @@ from dss.core.channel.service import answer_for_unserved_asks
 from dss.core.forms.models import (
     ActionField,
     ActionSchema,
+    ChallengeMethod,
     FailureExit,
     FieldDefinition,
     FieldError,
@@ -25,6 +26,7 @@ from dss.core.forms.models import (
     FieldSource,
     FieldValue,
     FlowEnding,
+    FormActionOffer,
     FormAwaitingInit,
     FormBlock,
     FormContext,
@@ -82,11 +84,13 @@ class _Registration:
     skipped: tuple[SchemaPackSkipped, ...]
 
 
-def offer_form(definition: FormDefinition) -> FormBlock:
+def offer_form(
+    definition: FormDefinition, *, actions: tuple[FormActionOffer, ...] = ()
+) -> FormBlock:
     """A new offer each call: two offers of one form type are two forms to
     fill in, and a submission names the offer it answers."""
 
-    return FormBlock(form_id=uuid4().hex, form=definition)
+    return FormBlock(form_id=uuid4().hex, form=definition, actions=actions)
 
 
 def build_form_registry(packs: Sequence[SchemaPackFiles]) -> FormRegistry:
@@ -577,8 +581,8 @@ def _end_with(
     )
 
 
-def answer_for_init_form(init_form: FormDefinition, text: str) -> ComposedAnswer:
-    return ComposedAnswer(content=(TextBlock(text=text), offer_form(init_form)))
+def answer_with_form(offer: FormBlock, text: str) -> ComposedAnswer:
+    return ComposedAnswer(content=(TextBlock(text=text), offer))
 
 
 def end_for_form_errors(errors: FormErrors, text: ClarificationText) -> FlowEnding:
@@ -833,7 +837,13 @@ def with_init_awaited(
     submission: FormSubmission,
     *,
     provider: ProviderCapability,
+    challenge_method: ChallengeMethod | None,
     now: datetime,
 ) -> FormRecords:
-    waiting = FormAwaitingInit(submission=submission, provider=provider, awaited_at=now)
+    waiting = FormAwaitingInit(
+        submission=submission,
+        provider=provider,
+        challenge_method=challenge_method,
+        awaited_at=now,
+    )
     return {**forms, submission.form_id: waiting}

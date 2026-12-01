@@ -7,12 +7,12 @@ fails, which is the point of having a contract at all.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from dss.core.forms.models import ActionReply
-from dss.core.intent.models import Scheme, SchemeEntry
+from dss.core.intent.models import Scheme, SchemeEntry, SubjectCategory
 from dss.core.planner.models import Skill
 from dss.core.provider_discovery.models import ProviderCapability
 from dss.core.provider_preferences.models import PreferenceBook, capability_key
@@ -28,6 +28,7 @@ from dss.core.shared.models import (
 )
 from dss.core.shared.network import NetworkTransactionID
 from dss.ports.area_lookup import AreaMatch
+from dss.ports.capability_tools import CapabilityTools
 from dss.ports.prompts import PromptIdentifier
 
 
@@ -146,7 +147,10 @@ class FakePromptProvider:
     text is config, pinned by `tests/unit/config/test_shipped_prompts.py`.
     """
 
-    def __init__(self, skills: Sequence[Skill] = ()) -> None:
+    def __init__(
+        self,
+        skills: Sequence[Skill] = (),
+    ) -> None:
         self._skills = tuple(skills)
         self.calls: list[tuple[PromptIdentifier, LanguageTag, dict[str, Any]]] = []
 
@@ -172,6 +176,21 @@ class FakePromptProvider:
         self, prompt_identifier: PromptIdentifier, lang: LanguageTag
     ) -> tuple[Skill, ...]:
         return self._skills
+
+
+class FakeCapabilityTools:
+    """A `CapabilityToolProvider` double serving one library, named as the
+    real service names it: the lowercase intent category."""
+
+    def __init__(self, tools: CapabilityTools) -> None:
+        self._tools = tools
+
+    def get_capability_tools(
+        self, lang: LanguageTag, categories: Collection[SubjectCategory]
+    ) -> CapabilityTools | None:
+        asked = {category.value.lower() for category in categories}
+        names = tuple(name for name in self._tools.names if name in asked)
+        return replace(self._tools, names=names) if names else None
 
 
 class FakeLocalizer:

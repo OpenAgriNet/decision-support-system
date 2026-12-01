@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from datetime import date
+from pathlib import Path
 
 import pytest
 from pydantic_ai.messages import (
@@ -25,7 +27,7 @@ from dss.core.forms.models import (
     FormContext,
     FormDefinition,
 )
-from dss.core.intent.models import InteractionType, SubjectCategory
+from dss.core.intent.models import Ask, InteractionType, SubjectCategory
 from dss.core.moderation.models import ModerationDecision, Outcome, ReasonCode
 from dss.core.planner.models import AwaitingInput, Identity, Skill, Verdict
 from dss.core.planner.validation import DomainSchema
@@ -36,10 +38,11 @@ from dss.core.provider_discovery.models import (
 from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.shared.models import ConversationMessage, TextQuery, UserTurn
 from dss.orchestration.plan import build_plan
+from dss.ports.capability_tools import CapabilityTools
 from tests.support.asks import an_ask, numbered
 from tests.support.discovery import a_discovery, discovered
 from tests.support.evidence import attempted
-from tests.support.fakes import FakePromptProvider
+from tests.support.fakes import FakeCapabilityTools, FakePromptProvider
 from tests.support.providers import build_capability
 
 CAPABILITY = build_capability(
@@ -257,6 +260,85 @@ async def test_the_prompt_carries_the_identity_and_the_marked_history() -> None:
     assert "<BEGIN CONVERSATION>" in everything
     # The catalog held no answer for the ask, so there is nothing "already known".
     assert "Already known" not in everything
+
+
+async def _skills_offered_for(ask: Ask, tmp_path: Path) -> str:
+    """The skill catalog the planner model is shown, read off the run."""
+
+    (tmp_path / "market").mkdir()
+    (tmp_path / "market" / "SKILL.md").write_text(
+        "---\nname: market\ndescription: Mandi price rules.\n---\n\nSend validity.\n",
+        encoding="utf-8",
+    )
+    shown: list[str] = []
+
+    def answers_noting_instructions(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> ModelResponse:
+        shown.append(info.instructions or "")
+        return _answers_without_calling(messages, info)
+
+    plan = build_plan(
+        schemas=SCHEMAS,
+        schema_context_index={},
+        invocation_for=lambda _turn: _FakeInvocation(),
+        identity=IDENTITY,
+        prompts=FakePromptProvider(skills=(SKILL,)),
+        capability_tools=FakeCapabilityTools(
+            CapabilityTools(library_path=str(tmp_path), names=("market",))
+        ),
+        model=FunctionModel(answers_noting_instructions),
+    )
+
+    await plan(
+        _turn(),
+        discovery=a_discovery(discovered(ask, capabilities=(CAPABILITY,))),
+        verdict=_cleared_verdict(),
+    )
+
+    return "\n".join(shown)
+
+
+async def test_a_market_ask_offers_the_planner_the_market_skill(
+    tmp_path: Path,
+) -> None:
+    assert "market: Mandi price rules." in await _skills_offered_for(
+        PRICE_ASK, tmp_path
+    )
+
+
+async def test_an_ask_about_anything_else_offers_no_market_skill(
+    tmp_path: Path,
+) -> None:
+    weather = PRICE_ASK.model_copy(
+        update={"subject_categories": SubjectCategory.WEATHER}
+    )
+
+    assert "market:" not in await _skills_offered_for(weather, tmp_path)
+
+
+async def test_the_planner_prompt_is_told_the_day_its_clock_reads() -> None:
+    """The Market guidance has the model work a price window out from it."""
+
+    prompts = FakePromptProvider(skills=(SKILL,))
+    plan = build_plan(
+        schemas=SCHEMAS,
+        schema_context_index={},
+        invocation_for=lambda _turn: _FakeInvocation(),
+        identity=IDENTITY,
+        prompts=prompts,
+        model=FunctionModel(_answers_without_calling),
+        today=lambda: date(2026, 11, 23),
+    )
+
+    await plan(
+        _turn(),
+        discovery=a_discovery(discovered(PRICE_ASK, capabilities=(CAPABILITY,))),
+        verdict=_cleared_verdict(),
+    )
+
+    (_, _, values), *_ = prompts.calls
+    assert values["today"] == "2026-11-23 (Monday)"
 
 
 DIRECT_ANSWER = DiscoveredAnswer(

@@ -3,17 +3,24 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
-
-from pydantic import BaseModel, ConfigDict, ValidationError
 
 from dss.core.channel.models import ClarificationText, ComposedAnswer
+from dss.core.forms.challenge import (
+    InitReplyWithoutChallenge,
+    IssuedChallenge,
+    actions_for,
+    known_method_of,
+    labelled_for,
+)
 from dss.core.forms.models import (
     ActionSchema,
+    ChallengeMethod,
     FailureExit,
     FieldErrorEntry,
     FlowEnding,
+    FormActionName,
     FormAwaitingInit,
+    FormBlock,
     FormContext,
     FormDefinition,
     FormErrorBlock,
@@ -24,7 +31,7 @@ from dss.core.forms.models import (
 from dss.core.forms.registry import FormLookup
 from dss.core.forms.service import (
     INTERNAL_ERROR_EXIT,
-    answer_for_init_form,
+    answer_with_form,
     answer_with_text,
     clear_awaiting_init_record,
     end_for_failed_call,
@@ -32,13 +39,14 @@ from dss.core.forms.service import (
     exit_with_form_back,
     exit_with_text_only,
     find_awaiting_init,
+    offer_form,
     validate_submission,
     with_form_done,
     with_init_awaited,
 )
 from dss.core.intent.models import Ask
 from dss.core.planner.models import Failure
-from dss.core.provider_discovery.models import DiscoveredAnswer, ProviderCapability
+from dss.core.provider_discovery.models import ProviderCapability
 from dss.core.shared.models import (
     Cause,
     ProviderAction,
@@ -46,21 +54,6 @@ from dss.core.shared.models import (
     TextBlock,
     TurnStatus,
 )
-
-
-# The pack does not say what init returns yet; v2 packs will. Until then:
-# what the init form answers is issued under `challenge.issued`.
-class _Challenge(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    issued: dict[str, Any]
-
-
-class _InitReply(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    challenge: _Challenge
-
 
 type AskFor = Callable[[FormContext], Ask | None]
 
@@ -79,11 +72,6 @@ class InitCall:
 
 @dataclass(frozen=True)
 class InitNotConfigured:
-    pass
-
-
-@dataclass(frozen=True)
-class InitReplyWithoutChallenge:
     pass
 
 
@@ -114,24 +102,6 @@ def _has_values_for(schema: ActionSchema, values: Mapping[str, str]) -> bool:
     return all(field.path in values for field in schema.request_fields())
 
 
-def find_init_failure(
-    reply: DiscoveredAnswer | Failure,
-) -> Failure | InitReplyWithoutChallenge | None:
-    if isinstance(reply, Failure):
-        return reply
-    if not _has_init_challenge(reply.attributes):
-        return InitReplyWithoutChallenge()
-    return None
-
-
-def _has_init_challenge(attributes: Mapping[str, object]) -> bool:
-    try:
-        _InitReply.model_validate(attributes)
-    except ValidationError:
-        return False
-    return True
-
-
 def end_for_failed_init(
     failure: InitFailure, *, details: FormSubmission, text: ClarificationText
 ) -> FlowEnding:
@@ -152,16 +122,108 @@ def decide_after_sent_init(  # noqa: PLR0913
     *,
     provider: ProviderCapability,
     init: InitCall,
+    challenge: IssuedChallenge,
     text: ClarificationText,
     now: datetime,
 ) -> FlowDecision:
+    method = known_method_of(challenge)
+    return _awaiting_init(
+        with_init_awaited(
+            forms, submission, provider=provider, challenge_method=method, now=now
+        ),
+        offer_form(labelled_for(init.init_form, method), actions=actions_for(method)),
+        text.init_response_needed,
+    )
+
+
+def decide_after_resent_init(  # noqa: PLR0913
+    forms: FormRecords,
+    flow: WaitingFlow,
+    *,
+    form_id: str,
+    init_form: FormDefinition,
+    challenge: IssuedChallenge,
+    text: ClarificationText,
+    now: datetime,
+) -> FlowDecision:
+    method = known_method_of(challenge)
+    return _awaiting_init(
+        with_init_awaited(
+            forms,
+            flow.entry.submission,
+            provider=flow.entry.provider,
+            challenge_method=method,
+            now=now,
+        ),
+        _init_form_again(form_id, init_form, method),
+        text.init_resent,
+    )
+
+
+def _awaiting_init(forms: FormRecords, offer: FormBlock, line: str) -> FlowDecision:
     return FlowDecision(
-        forms=with_init_awaited(forms, submission, provider=provider, now=now),
+        forms=forms,
         ending=FlowEnding(
             status=TurnStatus.REQUIRES_INPUT,
             cause=None,
-            answer=answer_for_init_form(init.init_form, text.init_response_needed),
+            answer=answer_with_form(offer, line),
         ),
+    )
+
+
+# The waiting entry stays: the OTP already sent may still work.
+def end_for_failed_resend(
+    failure: Failure | InitReplyWithoutChallenge,
+    flow: WaitingFlow,
+    *,
+    form_id: str,
+    init_form: FormDefinition,
+    text: ClarificationText,
+) -> FlowEnding:
+    def offer() -> FormBlock:
+        return _init_form_again(form_id, init_form, flow.entry.challenge_method)
+
+    match failure:
+        case Failure() if is_auth_refused(failure):
+            return _ended_by_our_fault(text)
+        case InitReplyWithoutChallenge():
+            return _ended_with_resend_not_sent(Cause.PROVIDER_REJECTED, offer(), text)
+        case Failure():
+            return _ended_with_resend_not_sent(
+                _cause_for_failed_init(failure),
+                offer(),
+                text,
+                retry_after_seconds=failure.retry_after_seconds,
+            )
+
+
+def _ended_with_resend_not_sent(
+    cause: Cause,
+    offer: FormBlock,
+    text: ClarificationText,
+    *,
+    retry_after_seconds: int | None = None,
+) -> FlowEnding:
+    return FlowEnding(
+        status=TurnStatus.UNAVAILABLE,
+        cause=cause,
+        answer=answer_with_form(offer, text.init_resend_failed),
+        retry_after_seconds=retry_after_seconds,
+    )
+
+
+def offers_action(flow: WaitingFlow, name: FormActionName) -> bool:
+    offered = actions_for(flow.entry.challenge_method)
+    return any(action.name is name for action in offered)
+
+
+def _init_form_again(
+    form_id: str, init_form: FormDefinition, method: ChallengeMethod | None
+) -> FormBlock:
+    return FormBlock(
+        form_id=form_id,
+        form=labelled_for(init_form, method),
+        actions=actions_for(method),
     )
 
 
@@ -258,10 +320,18 @@ def decide_after_failed_init_response(  # noqa: PLR0913
         return FlowDecision(forms=forms, ending=_ended_for_good(exit_for_failure, text))
     return FlowDecision(
         forms=with_init_awaited(
-            forms, flow.entry.submission, provider=flow.entry.provider, now=now
+            forms,
+            flow.entry.submission,
+            provider=flow.entry.provider,
+            challenge_method=flow.entry.challenge_method,
+            now=now,
         ),
         ending=_ended_with_init_form_back(
-            exit_for_failure, failure, init_response, init_form, text
+            exit_for_failure,
+            failure,
+            init_response,
+            labelled_for(init_form, flow.entry.challenge_method),
+            text,
         ),
     )
 

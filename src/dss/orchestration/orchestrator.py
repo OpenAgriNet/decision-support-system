@@ -435,7 +435,7 @@ class TextPath:
             yield await self._no_match(turn)
             return
 
-        # Discovery searched only the settled asks, so only those can get a
+        # The turn keeps discovery for the settled asks only, so only those get a
         # form. The rest wait on the farmer.
         awaiting = find_forms(result.discovery, self._forms)
         # Fixed text, as ADR-0018 has it, only when no ask needs a question.
@@ -549,7 +549,7 @@ class TextPath:
         tool is free to call providers. The `Verdict` is how that clearance
         reaches the tool, which may be several model round-trips deep.
 
-        Plans the settled asks only. Discovery searched just those."""
+        Plans the settled asks only. The turn kept discovery for just those."""
 
         verdict = Verdict()
         verdict.set(result.decision)

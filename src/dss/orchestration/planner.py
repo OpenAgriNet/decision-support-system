@@ -7,12 +7,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, tzinfo
 from functools import partial
 
 import anyio
 from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.models import Model
+from pydantic_ai.workspaces import LocalWorkspaceBackend, ReadOnlyWorkspace, Workspace
+from pydantic_ai_harness import Skills
 
 from dss.core.intent.models import Ask, AskId, ResolvedPlace
 from dss.core.moderation.models import Outcome
@@ -41,7 +44,20 @@ from dss.core.provider_preferences.next_choice import (
 from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.shared.models import UserTurn
 from dss.observability.trace_log import log_event
+from dss.ports.capability_tools import CapabilityTools
 from dss.ports.invocation import CapabilityInvocation, ProviderCallFailedError
+
+
+def utc_today() -> date:
+    return datetime.now(UTC).date()
+
+
+def today_in(zone: tzinfo) -> Callable[[], date]:
+    """Today by the deployment's clock. The UTC date is a day behind India's
+    from 00:00 to 05:30 IST, so a price window counted from it would end
+    yesterday."""
+
+    return lambda: datetime.now(zone).date()
 
 
 @dataclass
@@ -62,10 +78,10 @@ class PlannerDeps:
     # `select`; nothing in a tool reads it. Holds nothing unless handed one, so
     # a caller that forgets it sends tags, not values.
     visibility: Visibility = NOTHING_HELD
-    # TODO(#55): remove with the pack fix — only the MandiPrice validity
-    # exception in `build_resource_attributes` reads this. Injected rather
-    # than called inside core so a test can fix the day.
-    today: Callable[[], date] = lambda: datetime.now(UTC).date()
+    # Only the MandiPrice validity fallback in `build_resource_attributes`
+    # reads this. Injected rather than called inside core so a test can fix
+    # the day.
+    today: Callable[[], date] = utc_today
     raw_answers: list[tuple[AskId, DiscoveredAnswer]] = field(default_factory=list)
     failures: list[Failure] = field(default_factory=list)
     next_choices: NextChoices = field(default_factory=NextChoices)
@@ -228,12 +244,7 @@ def _build_attributes(
         # lets a caller filter on: `AgricultureFacility` declares `location`
         # and leaves it out of `filterable_paths`.
         declared=tuple(selected.schema.field_types),
-        # TODO(#55): remove with the pack fix.
-        #
-        # Always today. Nothing reads a date out of the question yet, so a
-        # farmer asking about yesterday still gets today's window —
-        # `arrivalDate` is filterable and is where that will come from.
-        priced_on=deps.today(),
+        today=deps.today(),
     )
 
 
@@ -467,6 +478,17 @@ async def _describe_capability(ctx: RunContext[PlannerDeps], ask_id: AskId) -> s
     )
 
 
+def _offered_skills(
+    capability_tools: CapabilityTools | None,
+) -> list[AbstractCapability[PlannerDeps]]:
+    if capability_tools is None:
+        return []
+    library = ReadOnlyWorkspace(
+        Workspace(LocalWorkspaceBackend(capability_tools.library_path))
+    )
+    return [Skills(".", include=capability_tools.names, workspace=library)]
+
+
 _TOOLS = {
     "select": _select,
     "select_next": _select_next,
@@ -480,6 +502,7 @@ def build_planner_agent(
     model: Model | str | None = None,
     system_prompt: str = "",
     retries: int = 1,
+    capability_tools: CapabilityTools | None = None,
 ) -> Agent[PlannerDeps, str]:
     """Construct the planner agent, binding the union of the selected skills'
     ``tool_names`` (ADR-0006). An unselected skill's tools are never in the
@@ -500,6 +523,9 @@ def build_planner_agent(
     raises it in four places — an unknown ask id, an unknown ``resource_id``,
     a capability with no loaded schema, an invented field — so the framework's
     default of 1 is too few for a real turn.
+
+    ``capability_tools`` are offered as Agent Skills: the model sees each
+    one's name and description, and reads its rules with ``load_capability``.
     """
 
     agent: Agent[PlannerDeps, str] = Agent(
@@ -508,6 +534,7 @@ def build_planner_agent(
         deps_type=PlannerDeps,
         system_prompt=system_prompt,
         retries=retries,
+        capabilities=_offered_skills(capability_tools),
     )
     for name in tool_names_for(skills):
         agent.tool(_TOOLS[name], name=name)

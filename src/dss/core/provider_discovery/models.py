@@ -8,7 +8,7 @@ from dataclasses import field as dataclass_field
 from datetime import datetime
 from enum import Enum
 
-from dss.core.intent.models import Ask, AskId
+from dss.core.intent.models import Ask, AskId, SubjectCategory
 from dss.core.provider_preferences.models import AskPriority
 
 # A resource's `@type`, like `openagrinet:MandiPrice`. Not an enum: the set is
@@ -331,8 +331,19 @@ class DiscoveryResult:
     def serves_any_ask(self) -> bool:
         return any(ask.is_served for ask in self.asks)
 
+    @property
+    def asked_categories(self) -> frozenset[SubjectCategory]:
+        return frozenset(discovered.ask.subject_categories for discovered in self.asks)
+
     def find(self, ask_id: AskId) -> DiscoveredAsk | None:
         return next((ask for ask in self.asks if ask.ask.id == ask_id), None)
+
+    def narrowed_to(self, ask_ids: frozenset[AskId]) -> DiscoveryResult:
+        """Events stay whole: they say what the search did, not what is used."""
+
+        return replace(
+            self, asks=tuple(ask for ask in self.asks if ask.ask.id in ask_ids)
+        )
 
     def with_each_ask(
         self, change: Callable[[DiscoveredAsk], DiscoveredAsk]

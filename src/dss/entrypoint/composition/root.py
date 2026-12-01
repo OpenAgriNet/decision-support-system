@@ -25,9 +25,10 @@ import warnings
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from functools import partial
 from typing import Never
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -50,6 +51,7 @@ from dss.adapters.scheme_catalog.csv_file import load_scheme_catalog
 from dss.adapters.sinks.file import FileTelemetrySink, FileTurnSink
 from dss.adapters.translator.llm import LLMTranslator
 from dss.adapters.translator.stub import StubTranslator
+from dss.config.capability_tools_service import build_capability_tools_service
 from dss.config.clarification_text_loader import load_clarification_text
 from dss.config.edge_translation_loader import (
     LLMBinding,
@@ -68,7 +70,7 @@ from dss.config.settings import Settings
 from dss.core.channel.localize import build_localizer
 from dss.core.channel.models import ClarificationText
 from dss.core.channel.service import answer_for_session_busy
-from dss.core.forms.models import FormSubmission
+from dss.core.forms.models import FormAction, FormSubmission
 from dss.core.forms.registry import FormRegistry
 from dss.core.intent.models import Ask
 from dss.core.planner.models import Identity
@@ -101,6 +103,7 @@ from dss.orchestration.discovery import (
     build_capability_discovery,
     build_discover_providers,
 )
+from dss.orchestration.form_action_path import FormActionPath
 from dss.orchestration.form_path import FormPath, FormPathComponents
 from dss.orchestration.network_sender import (
     NetworkSenderFor,
@@ -115,10 +118,12 @@ from dss.orchestration.orchestrator import (
     unrouted_input_types,
 )
 from dss.orchestration.plan import InvocationFor, build_plan
+from dss.orchestration.planner import today_in
 from dss.orchestration.redaction import RedactTexts, pass_through, redact_texts
 from dss.orchestration.session import NoSessionStore, SessionStore
 from dss.orchestration.settlement import SettleAsks, build_settle_asks
 from dss.ports.area_lookup import AreaLookup
+from dss.ports.capability_tools import CapabilityToolProvider
 from dss.ports.discovery import CapabilityDiscovery
 from dss.ports.invocation import CapabilityInvocation
 from dss.ports.key_value_store import KeyValueStore
@@ -188,6 +193,7 @@ def build_runner_with_lifecycle(
     paths: TurnPaths = {
         TextQuery: _build_text_path(settings, wiring),
         FormSubmission: _build_form_path(wiring),
+        FormAction: _build_form_action_path(wiring),
     }
     _refuse_unrouted_input_types(paths)
     store = _key_value_store(settings)
@@ -237,6 +243,8 @@ class _BootConfig:
     identity: Identity
     clarification_text: ClarificationText
     prompts: PromptProvider
+    capability_tools: CapabilityToolProvider
+    planner_today: Callable[[], date]
     scheme_catalog: SchemeCatalog
     redact: RedactTexts
     translation_routes: dict[str, TranslationRoute]
@@ -259,6 +267,11 @@ def _load_boot_config(settings: Settings) -> _BootConfig:
         identity=load_identity(),  # bundled default until an adopter mounts one
         clarification_text=load_clarification_text(),  # bundled default, same
         prompts=prompts,
+        # The planner's Agent Skills (ADR-0025): a missing folder, or one not
+        # named for a language or an intent category, refuses here.
+        capability_tools=build_capability_tools_service(settings.capability_tools_dir),
+        # An unknown timezone name refuses here, not on the first turn.
+        planner_today=today_in(ZoneInfo(settings.local_timezone)),
         # Nothing ships: which schemes a deployment serves is the tenant's call.
         scheme_catalog=load_scheme_catalog(settings.schemes_config_path),
         redact=_redaction(settings),
@@ -295,6 +308,8 @@ def _build_components(
             temperature=settings.planner_temperature,
             timeout_seconds=settings.planner_timeout_seconds,
             retries=settings.planner_retries,
+            today=boot.planner_today,
+            capability_tools=boot.capability_tools,
         ),
         compose=build_stream_response(
             identity=boot.identity, llm=composer_llm, prompts=boot.prompts
@@ -359,6 +374,18 @@ def _build_form_path(wiring: _Wiring) -> FormPath:
         turns=wiring.turns,
         telemetry=wiring.telemetry,
         clarification_text=boot.clarification_text,
+    )
+
+
+def _build_form_action_path(wiring: _Wiring) -> FormActionPath:
+    return FormActionPath(
+        forms=wiring.forms,
+        scheme_catalog=wiring.boot.scheme_catalog,
+        redact=wiring.components.redact,
+        localize=wiring.components.localize,
+        invocation_for=wiring.network.invocation_for,
+        turns=wiring.turns,
+        clarification_text=wiring.boot.clarification_text,
     )
 
 
@@ -791,6 +818,9 @@ def _intent_llm(settings: Settings) -> LLMProvider:
         temperature=settings.intent_temperature,
         timeout=settings.intent_timeout_seconds,
         retries=settings.intent_retries,
+        # Most of an ask's fields have a default, and a small model leaves
+        # those out: a scheme it never wrote down read as no scheme named.
+        output_mode="strict_tool",
     )
 
 

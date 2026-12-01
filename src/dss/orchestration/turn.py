@@ -1,12 +1,13 @@
-"""The understand phase of a turn: intent, the place lookup, settlement and
-discovery, next to moderation.
+"""The understand phase of a turn: intent, the place lookup, discovery and
+settlement, next to moderation.
 
 Order is code, not config. What this function does is the sequence.
 
 Intent and moderation run at the same time (ADR-0003), so the turn waits only
 for the slower one. The rest follows intent. The place lookup fills each ask's
-place. Settlement decides which asks have what they need. Discovery searches
-only those. The planner and composer come after, in the orchestrator.
+place. Discovery searches every ask. Then settlement (`settlement.py`)
+decides which asks have what they need; only those go on. The planner
+agent and composer come after, in the orchestrator.
 
 Each component gets its own ``LLMProvider`` (see ``config/settings.py``), so
 intent and moderation can use different models.
@@ -17,7 +18,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import cached_property
-from typing import assert_never
 
 import anyio
 from pydantic import BaseModel, ConfigDict
@@ -44,21 +44,16 @@ from dss.core.moderation.models import (
 from dss.core.moderation.service import moderate
 from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import DiscoveryResult
-from dss.core.settlement.models import (
-    AskSettlement,
-    CannotServe,
-    NeedsClarification,
-    Settled,
-    Settlement,
-    Slot,
-    Unresolved,
-    Unservable,
-)
+from dss.core.settlement.models import AskSettlement
 from dss.core.shared.models import TextQuery, UserTurn
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
 from dss.orchestration.discovery import DiscoverProviders
-from dss.orchestration.settlement import SettleAsks
+from dss.orchestration.settlement import (
+    SettleAsks,
+    settle_each_ask,
+    settled_asks_of,
+)
 from dss.orchestration.stage_content import (
     asks_text,
     asks_without_place,
@@ -120,53 +115,6 @@ def place_attributes(
     }
 
 
-def settlement_attributes(
-    settlements: Sequence[AskSettlement],
-) -> dict[str, str | int]:
-    """Slot names and states only, never a value: a value is the farmer's own
-    words, and `dss.` keys reach the shared database."""
-
-    waits = [
-        f"ask {ask_settlement.ask.id} "
-        f"({ask_settlement.ask.subject_category}): "
-        f"{_wait_of(ask_settlement.settlement)}"
-        for ask_settlement in settlements
-    ]
-
-    def count(kind: type[Settlement]) -> int:
-        return sum(
-            isinstance(ask_settlement.settlement, kind)
-            for ask_settlement in settlements
-        )
-
-    return {
-        "dss.settlement.settled": count(Settled),
-        "dss.settlement.needs_clarification": count(NeedsClarification),
-        "dss.settlement.cannot_serve": count(CannotServe),
-        "dss.settlement.asks": "; ".join(waits),
-    }
-
-
-def _wait_of(settlement: Settlement) -> str:
-    match settlement:
-        case Settled():
-            return "settled"
-        case NeedsClarification(open_slots=slots):
-            return ", ".join(_slot_state(slot) for slot in slots)
-        case CannotServe(slot=slot):
-            return _slot_state(slot)
-        case unknown:
-            assert_never(unknown)
-
-
-def _slot_state(slot: Slot) -> str:
-    match slot.state:
-        case Unresolved(reason=reason) | Unservable(reason=reason):
-            return f"{slot.name} {reason.value}"
-        case state:
-            return f"{slot.name} {type(state).__name__.lower()}"
-
-
 def moderation_attributes(decision: ModerationDecision) -> dict[str, str]:
     """Why moderation decided as it did, for the `moderation` span.
 
@@ -206,26 +154,19 @@ class TurnResult(BaseModel):
     decision: ModerationDecision
     # One per ask in `intent`, same order.
     settlements: tuple[AskSettlement, ...] = ()
-    # One entry per settled ask.
+    # One entry per settled ask. Discovery searched every ask; the rest wait
+    # on the farmer, so nothing after this sees them.
     discovery: DiscoveryResult
 
     @cached_property
     def settled_asks(self) -> tuple[Ask, ...]:
-        """The asks discovery and the planner work on."""
+        """The asks the planner works on."""
 
-        return _settled_asks(self.settlements)
+        return settled_asks_of(self.settlements)
 
     @property
     def is_every_ask_settled(self) -> bool:
         return all(ask_settlement.is_settled for ask_settlement in self.settlements)
-
-
-def _settled_asks(settlements: Sequence[AskSettlement]) -> tuple[Ask, ...]:
-    return tuple(
-        ask_settlement.ask
-        for ask_settlement in settlements
-        if ask_settlement.is_settled
-    )
 
 
 async def run_turn(  # noqa: PLR0913
@@ -242,8 +183,8 @@ async def run_turn(  # noqa: PLR0913
     nearest_max_km: float = DEFAULT_NEAREST_MAX_KM,
     now: datetime | None = None,
 ) -> TurnResult:
-    """Classify intent, moderate the turn, settle each ask, and find who can
-    answer the settled ones.
+    """Classify intent, moderate the turn, find who can answer each ask, then
+    settle each one.
 
     Intent and moderation run concurrently. Discovery chains off intent and
     starts as soon as intent lands, *without* waiting for moderation: a
@@ -258,7 +199,8 @@ async def run_turn(  # noqa: PLR0913
     Moderation still gates the result: if the turn does not proceed, both the
     classified intent and whatever discovery found are discarded.
 
-    An unsettled ask is never searched. It waits for the farmer's answer.
+    Settlement runs after discovery. Only the settled asks' discovery is
+    kept: an unsettled ask waits for the farmer's answer.
     """
 
     intent = Intent()
@@ -274,13 +216,14 @@ async def run_turn(  # noqa: PLR0913
         intent = await _resolve_places(
             classification, turn, lookup=area_lookup, nearest_max_km=nearest_max_km
         )
-        settlements = _settle(intent, turn, settle_asks=settle_asks)
-        discovery = await _discover(
-            _settled_asks(settlements),
+        discovery_of_every_ask = await _discover(
+            intent.asks,
             turn,
             discover_providers=discover_providers,
             now=now or datetime.now(UTC),
         )
+        settlements = settle_each_ask(intent, turn, settle_asks=settle_asks)
+        discovery = _discovery_of_settled_asks(discovery_of_every_ask, settlements)
 
     async def run_moderation() -> None:
         nonlocal decision
@@ -344,32 +287,31 @@ async def _resolve_places(
     return intent
 
 
-def _settle(
-    intent: Intent, turn: UserTurn[TextQuery], *, settle_asks: SettleAsks
-) -> tuple[AskSettlement, ...]:
-    with trace_component(Stage.SETTLEMENT, turn.transaction_id):
-        settlements = settle_asks(intent.asks)
-        set_current_span_attributes(**settlement_attributes(settlements))
-    return settlements
-
-
 async def _discover(
-    settled_asks: Sequence[Ask],
+    asks: Sequence[Ask],
     turn: UserTurn[TextQuery],
     *,
     discover_providers: DiscoverProviders,
     now: datetime,
 ) -> DiscoveryResult:
-    """Nothing settled means nothing to search."""
+    """No asks means nothing to search."""
 
-    if not settled_asks:
+    if not asks:
         return _nothing_discovered()
     with trace_component(Stage.DISCOVERY, turn.transaction_id):
-        discovery = await discover_providers(settled_asks, turn, now=now)
+        discovery = await discover_providers(asks, turn, now=now)
         set_current_span_content(
-            input=asks_text(settled_asks), output=discovery_text(discovery)
+            input=asks_text(asks), output=discovery_text(discovery)
         )
     return discovery
+
+
+def _discovery_of_settled_asks(
+    discovery: DiscoveryResult, settlements: Sequence[AskSettlement]
+) -> DiscoveryResult:
+    return discovery.narrowed_to(
+        frozenset(ask.id for ask in settled_asks_of(settlements))
+    )
 
 
 async def _moderate(

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from dss.config.clarification_text_loader import load_clarification_text
+from dss.core.forms.challenge import (
+    IssuedChallenge,
+    UnknownChallenge,
+)
 from dss.core.forms.init_flow import (
     FlowDecision,
     InitCall,
@@ -14,20 +19,25 @@ from dss.core.forms.init_flow import (
     SavedDetailsUnusable,
     WaitingFlow,
     decide_after_failed_init_response,
+    decide_after_resent_init,
     decide_after_sent_init,
     decide_with_no_waiting_flow,
     end_for_failed_init,
+    end_for_failed_resend,
     end_for_session_not_kept,
     find_init_call,
-    find_init_failure,
     find_waiting_flow,
+    offers_action,
     with_details_form_done,
 )
 from dss.core.forms.models import (
     ActionSchema,
+    ChallengeMethod,
     FieldErrorEntry,
     FieldValue,
     FlowEnding,
+    FormActionName,
+    FormActionOffer,
     FormAwaitingInit,
     FormBlock,
     FormContext,
@@ -41,7 +51,6 @@ from dss.core.forms.models import (
 from dss.core.forms.service import validate_submission
 from dss.core.intent.models import Ask
 from dss.core.planner.models import Failure
-from dss.core.provider_discovery.models import DiscoveredAnswer
 from dss.core.shared.models import (
     Cause,
     ProviderFailureKind,
@@ -101,17 +110,6 @@ def _failure(
     )
 
 
-def _reply(attributes: dict) -> DiscoveredAnswer:
-    return DiscoveredAnswer(
-        provider_id="kisan-provider",
-        provider_name="KISAN-PROVIDER",
-        capability="openagrinet:Grievance",
-        resource_id="res:kisan-provider:grievance",
-        attributes=attributes,
-        validity=None,
-    )
-
-
 _DETAILS = _submission(PMKISAN_SUPPORT, _KISAN_VALUES)
 
 
@@ -145,26 +143,6 @@ def test_details_without_a_value_init_sends_are_not_configured() -> None:
     )
 
     assert isinstance(find_init_call(details, _FORMS), InitNotConfigured)
-
-
-def test_an_init_reply_with_a_challenge_is_no_failure() -> None:
-    reply = _reply({"challenge": {"issued": {"method": "OTP"}}})
-
-    assert find_init_failure(reply) is None
-
-
-@pytest.mark.parametrize(
-    "attributes",
-    [{}, {"challenge": {}}, {"challenge": "OTP"}, {"enrolmentId": "x"}],
-)
-def test_an_init_reply_without_a_challenge_is_a_failure(attributes: dict) -> None:
-    assert isinstance(find_init_failure(_reply(attributes)), InitReplyWithoutChallenge)
-
-
-def test_a_failed_init_call_is_its_own_failure() -> None:
-    failure = _failure(ProviderFailureKind.OUTCOME_UNKNOWN)
-
-    assert find_init_failure(failure) is failure
 
 
 def _details_handed_back(text: str) -> tuple[TextBlock, FormErrorBlock]:
@@ -240,11 +218,18 @@ def _waiting(
     details: FormSubmission = _DETAILS, *, awaited_at: datetime = _AWAITED_AT
 ) -> FormAwaitingInit:
     return FormAwaitingInit(
-        submission=details, provider=_PROVIDER, awaited_at=awaited_at
+        submission=details,
+        provider=_PROVIDER,
+        challenge_method=ChallengeMethod.OTP,
+        awaited_at=awaited_at,
     )
 
 
-def _sent_init(forms: FormRecords) -> FlowDecision:
+def _sent_init(
+    forms: FormRecords,
+    *,
+    challenge: IssuedChallenge = ChallengeMethod.OTP,
+) -> FlowDecision:
     init = find_init_call(_valid(_DETAILS), _FORMS)
     assert isinstance(init, InitCall)
     return decide_after_sent_init(
@@ -252,12 +237,13 @@ def _sent_init(forms: FormRecords) -> FlowDecision:
         _DETAILS,
         provider=_PROVIDER,
         init=init,
+        challenge=challenge,
         text=_TEXT,
         now=_NOW,
     )
 
 
-def test_a_sent_init_leaves_the_details_waiting_with_their_provider() -> None:
+def test_a_sent_init_leaves_the_details_waiting_with_provider_and_method() -> None:
     done = FormDone(submission=_DETAILS.model_copy(update={"form_id": "filed"}))
 
     decision = _sent_init({"filed": done})
@@ -273,6 +259,27 @@ def test_a_sent_init_asks_for_the_init_form() -> None:
     told, offered = decision.ending.answer.content
     assert told == TextBlock(text=_TEXT.init_response_needed)
     assert isinstance(offered, FormBlock)
+    assert offered.form.context == PMKISAN_INIT
+    assert [field.label for field in offered.form.fields] == ["Enter OTP"]
+
+
+_RESEND = FormActionOffer(name=FormActionName.RESEND_INIT, label="Resend OTP")
+
+
+def test_an_otp_init_form_offers_to_resend_the_otp() -> None:
+    _, offered = _sent_init({}).ending.answer.content
+
+    assert isinstance(offered, FormBlock)
+    assert offered.actions == (_RESEND,)
+
+
+def test_an_init_form_for_an_unknown_method_is_offered_as_the_pack_gives_it() -> None:
+    _, offered = _sent_init(
+        {}, challenge=UnknownChallenge(sent_method="FACE")
+    ).ending.answer.content
+
+    assert isinstance(offered, FormBlock)
+    assert offered.actions == ()
     assert offered.form == _FORMS.find(PMKISAN_INIT)
 
 
@@ -421,7 +428,7 @@ def _init_form_handed_back(told: str) -> tuple[TextBlock, FormErrorBlock]:
             fields=(
                 FieldErrorEntry(
                     name="challenge.response.value",
-                    label="Challenge response value",
+                    label="Enter OTP",
                     error=_TEXT.field_recheck,
                 ),
             ),
@@ -512,3 +519,98 @@ def test_a_status_check_reads_every_other_failure_as_support_does(
     status = _decide(kind, details=_STATUS_DETAILS, retry_after_seconds=30)
 
     assert status.ending == support.ending
+
+
+def _init_form() -> FormDefinition:
+    init_form = _FORMS.find(PMKISAN_INIT)
+    assert init_form is not None
+    return init_form
+
+
+def _init_form_again(told: str) -> tuple[TextBlock, FormBlock]:
+    return (
+        TextBlock(text=told),
+        FormBlock(
+            form_id="otp-1",
+            form=_init_form().with_label("challenge.response.value", "Enter OTP"),
+            actions=(_RESEND,),
+        ),
+    )
+
+
+def test_a_resent_init_waits_again_and_offers_the_same_init_form() -> None:
+    decision = decide_after_resent_init(
+        {},
+        _flow(),
+        form_id="otp-1",
+        init_form=_init_form(),
+        challenge=ChallengeMethod.OTP,
+        text=_TEXT,
+        now=_NOW,
+    )
+
+    assert decision.forms == _awaiting_again()
+    assert decision.ending.status is TurnStatus.REQUIRES_INPUT
+    assert decision.ending.cause is None
+    assert decision.ending.answer.content == _init_form_again(_TEXT.init_resent)
+
+
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [
+        (_failure(503, retry_after_seconds=30), Cause.PROVIDER_UNAVAILABLE),
+        (_failure(429, retry_after_seconds=30), Cause.PROVIDER_UNAVAILABLE),
+        (_failure(400, retry_after_seconds=30), Cause.PROVIDER_REJECTED),
+    ],
+    ids=["unreachable", "busy", "refused"],
+)
+def test_a_failed_resend_keeps_the_init_form_open(
+    failure: Failure, cause: Cause
+) -> None:
+    ending = end_for_failed_resend(
+        failure, _flow(), form_id="otp-1", init_form=_init_form(), text=_TEXT
+    )
+
+    assert ending.status is TurnStatus.UNAVAILABLE
+    assert ending.cause is cause
+    assert ending.retry_after_seconds == 30
+    assert ending.answer.content == _init_form_again(_TEXT.init_resend_failed)
+
+
+def test_a_resend_reply_without_a_challenge_reads_as_refused() -> None:
+    ending = end_for_failed_resend(
+        InitReplyWithoutChallenge(),
+        _flow(),
+        form_id="otp-1",
+        init_form=_init_form(),
+        text=_TEXT,
+    )
+
+    assert ending.cause is Cause.PROVIDER_REJECTED
+    assert ending.answer.content == _init_form_again(_TEXT.init_resend_failed)
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+def test_our_credentials_refused_on_resend_end_text_only(status_code: int) -> None:
+    failure = _failure(status_code)
+
+    ending = end_for_failed_resend(
+        failure, _flow(), form_id="otp-1", init_form=_init_form(), text=_TEXT
+    )
+
+    assert ending.status is TurnStatus.UNAVAILABLE
+    assert ending.cause is Cause.INTERNAL
+    assert ending.answer.content == (TextBlock(text=_TEXT.went_wrong),)
+
+
+def test_an_otp_flow_offers_resend() -> None:
+    assert offers_action(_flow(), FormActionName.RESEND_INIT)
+
+
+def test_a_flow_for_a_method_we_do_not_know_offers_no_resend() -> None:
+    flow = _flow()
+    unknown = replace(
+        flow, entry=flow.entry.model_copy(update={"challenge_method": None})
+    )
+
+    assert not offers_action(unknown, FormActionName.RESEND_INIT)

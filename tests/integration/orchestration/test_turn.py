@@ -412,11 +412,17 @@ _NEEDS_PLACE = NeedsClarification(open_slots=(Slot(AskSlot.PLACE, Missing()),))
 _SETTLED = Settled(Frame(slots=()))
 
 
-async def test_discovery_searches_only_settled_asks() -> None:
-    """The unsettled ask is never searched. The settled one is searched as
-    its own intent."""
+async def test_discovery_searches_every_ask_before_settlement() -> None:
+    """Settlement runs on what discovery found, so discovery comes first and
+    searches the unsettled ask too."""
 
-    discovery = _FakeDiscovery()
+    discovery = _FakeDiscovery(a_discovery(discovered(0), discovered(1)))
+    settle = settles_with(_SETTLED, _NEEDS_PLACE)
+    asks_searched_before_settling: list[tuple[Ask, ...]] = []
+
+    def settle_after_discovery(asks: Sequence[Ask]) -> tuple[AskSettlement, ...]:
+        asks_searched_before_settling.extend(discovery.asks_seen)
+        return settle(asks)
 
     result = await run_turn(
         _turn("potato price, and will it rain?"),
@@ -426,21 +432,22 @@ async def test_discovery_searches_only_settled_asks() -> None:
         policies=[],
         discover_providers=discovery,
         area_lookup=FakeAreaLookup(),
-        settle_asks=settles_with(_SETTLED, _NEEDS_PLACE),
+        settle_asks=settle_after_discovery,
     )
 
     potato, rain = result.intent.asks
-    assert discovery.asks_seen == [(potato,)]
+    assert asks_searched_before_settling == [(potato, rain)]
     assert result.settlements == (
         AskSettlement(potato, _SETTLED),
         AskSettlement(rain, _NEEDS_PLACE),
     )
 
 
-async def test_a_settled_ask_keeps_its_id() -> None:
-    """The second ask is the only one settled. It is still ask 1, not ask 0."""
+async def test_only_the_settled_asks_discovery_goes_on() -> None:
+    """The second ask is the only one settled. Its discovery goes on to the
+    planner, still as ask 1, not ask 0."""
 
-    discovery = _FakeDiscovery()
+    discovery = _FakeDiscovery(a_discovery(discovered(0), discovered(1)))
 
     result = await run_turn(
         _turn("will it rain, and potato price?"),
@@ -454,7 +461,7 @@ async def test_a_settled_ask_keeps_its_id() -> None:
     )
 
     assert [ask.id for ask in result.settled_asks] == [1]
-    assert [[ask.id for ask in asks] for asks in discovery.asks_seen] == [[1]]
+    assert [entry.ask.id for entry in result.discovery.asks] == [1]
 
 
 async def test_the_settled_asks_are_built_once() -> None:
@@ -472,8 +479,8 @@ async def test_the_settled_asks_are_built_once() -> None:
     assert result.settled_asks is result.settled_asks
 
 
-async def test_nothing_settled_skips_discovery() -> None:
-    discovery = _FakeDiscovery()
+async def test_nothing_settled_leaves_no_discovery() -> None:
+    discovery = _FakeDiscovery(a_discovery(discovered(0)))
 
     result = await run_turn(
         _turn("will it rain?"),
@@ -486,8 +493,9 @@ async def test_nothing_settled_skips_discovery() -> None:
         settle_asks=settles_with(_NEEDS_PLACE),
     )
 
-    assert discovery.asks_seen == []
+    assert len(discovery.asks_seen) == 1
     assert result.settled_asks == ()
+    assert result.discovery.asks == ()
 
 
 async def test_moderation_reject_blanks_the_settlements() -> None:
