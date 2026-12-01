@@ -153,22 +153,16 @@ def join_open_asks(
         for open_ask, status in with_status
         if status is OpenAskStatus.CONTINUES and open_ask not in named
     ]
-    rejoined = tuple(
-        open_ask.ask.model_copy(update={"id": AskId(len(new_asks) + position)})
-        for position, open_ask in enumerate(going_on)
-    )
+    numbered = _with_session_ids(new_asks, matches, stored=stored)
     return JoinedAsks(
-        asks=(*new_asks, *rejoined),
+        asks=(*numbered, *(open_ask.ask for open_ask in going_on)),
         values_by_ask={
             **{
-                ask_id: _values_of(match)
-                for ask_id, match in matches.items()
+                ask.id: _values_of(match)
+                for ask, match in zip(numbered, matches.values(), strict=True)
                 if match is not None
             },
-            **{
-                ask.id: _values_of(open_ask)
-                for ask, open_ask in zip(rejoined, going_on, strict=True)
-            },
+            **{open_ask.ask.id: _values_of(open_ask) for open_ask in going_on},
         },
         open_asks=tuple(
             open_ask
@@ -181,6 +175,32 @@ def join_open_asks(
             if status is OpenAskStatus.DROPPED
         ),
     )
+
+
+def _with_session_ids(
+    new_asks: Sequence[Ask],
+    matches: Mapping[AskId, StoredAsk | None],
+    *,
+    stored: Sequence[StoredAsk],
+) -> tuple[Ask, ...]:
+    """Ids hold for the whole session. A new ask that is an open one takes its
+    id; any other takes the next id no stored ask has."""
+
+    next_free = max((stored_ask.ask.id for stored_ask in stored), default=-1) + 1
+    unmatched = [ask for ask in new_asks if matches[ask.id] is None]
+    fresh_ids = {
+        ask.id: AskId(next_free + position) for position, ask in enumerate(unmatched)
+    }
+    return tuple(
+        ask.model_copy(update={"id": _session_id(ask, matches[ask.id], fresh_ids)})
+        for ask in new_asks
+    )
+
+
+def _session_id(
+    ask: Ask, match: StoredAsk | None, fresh_ids: Mapping[AskId, AskId]
+) -> AskId:
+    return match.ask.id if match is not None else fresh_ids[ask.id]
 
 
 def _status_of(

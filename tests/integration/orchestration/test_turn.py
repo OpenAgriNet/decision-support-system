@@ -514,9 +514,9 @@ async def test_a_reply_goes_on_with_the_sessions_open_ask() -> None:
     )
 
     (complaint,) = result.intent.asks
-    assert complaint.id == 0 and complaint.scheme == _OPEN_COMPLAINT.ask.scheme
+    assert complaint.id == 4 and complaint.scheme == _OPEN_COMPLAINT.ask.scheme
     assert discovery.asks_seen == [(complaint,)]
-    assert heard[0]["values_by_ask"] == {0: {"enrolmentId": "PMK1"}}
+    assert heard[0]["values_by_ask"] == {4: {"enrolmentId": "PMK1"}}
 
 
 async def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:

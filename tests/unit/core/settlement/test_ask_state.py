@@ -156,8 +156,8 @@ def test_a_new_ask_like_an_open_one_goes_on_with_its_values() -> None:
 
     joined = join_open_asks((again,), (_open(_kisan_complaint(3), enrolmentId="PMK1"),))
 
-    assert joined.asks == (again,)
-    assert joined.values_by_ask == {0: {"enrolmentId": "PMK1"}}
+    assert joined.asks == (again.model_copy(update={"id": 3}),)
+    assert joined.values_by_ask == {3: {"enrolmentId": "PMK1"}}
 
 
 def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
@@ -167,7 +167,7 @@ def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
 
     joined = join_open_asks((_RAIN,), (waiting,))
 
-    assert joined.asks == (_RAIN,)
+    assert [ask.subject_category for ask in joined.asks] == ["Weather"]
     assert joined.open_asks == (waiting,)
 
 
@@ -176,8 +176,8 @@ def test_a_message_with_no_ask_of_its_own_goes_on_with_the_open_ask() -> None:
 
     joined = join_open_asks((), (_open(_kisan_complaint(5), enrolmentId="PMK1"),))
 
-    assert [(ask.id, ask.scheme) for ask in joined.asks] == [(0, _PM_KISAN)]
-    assert joined.values_by_ask == {0: {"enrolmentId": "PMK1"}}
+    assert [(ask.id, ask.scheme) for ask in joined.asks] == [(5, _PM_KISAN)]
+    assert joined.values_by_ask == {5: {"enrolmentId": "PMK1"}}
     assert joined.open_asks == ()
 
 
@@ -193,7 +193,7 @@ def test_a_question_about_the_scheme_is_not_the_complaint() -> None:
 
     joined = join_open_asks((question,), (_open(_kisan_complaint(0)),))
 
-    assert joined.asks == (question,)
+    assert [ask.interaction_type for ask in joined.asks] == [InteractionType.ADVISE]
     assert len(joined.open_asks) == 1
 
 
@@ -238,8 +238,8 @@ def test_intent_says_an_open_ask_goes_on_beside_a_new_question() -> None:
     )
 
     assert [(ask.id, ask.subject_category) for ask in joined.asks] == [
-        (0, "Weather"),
-        (1, "Grievance"),
+        (1, "Weather"),
+        (0, "Grievance"),
     ]
 
 
@@ -292,3 +292,14 @@ def test_intent_is_told_each_open_ask_by_labels_never_values() -> None:
     assert brief.missing == ("Enrolment id", "Grievance description")
     assert brief.asked == ("Grievance description",)
     assert "G001" not in brief.model_dump_json()
+
+
+def test_a_new_ask_gets_an_id_no_ask_in_the_session_has() -> None:
+    """Ids stay the same for the whole session, so intent can name an open
+    ask by its id on any later turn."""
+
+    answered = StoredAsk(ask=_kisan_complaint(4), status=AskStatus.FULFILLED)
+
+    joined = join_open_asks((_RAIN,), (answered, _open(_kisan_complaint(2))))
+
+    assert [ask.id for ask in joined.asks] == [5]
