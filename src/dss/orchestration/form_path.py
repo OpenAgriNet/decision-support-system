@@ -13,19 +13,14 @@ from dss.adapters.observability.tracing import (
 )
 from dss.core.channel.localize import LocalizeText
 from dss.core.channel.models import ClarificationText, ComposedAnswer
-from dss.core.forms.challenge import InitReplyWithoutChallenge
 from dss.core.forms.init_flow import (
     FlowDecision,
-    InitCall,
     NoInitPending,
     SavedDetailsUnusable,
     WaitingFlow,
     decide_after_failed_init_response,
-    decide_after_sent_init,
     decide_with_no_waiting_flow,
-    end_for_failed_init,
     end_for_session_not_kept,
-    find_init_call,
     find_waiting_flow,
     with_details_form_done,
 )
@@ -43,7 +38,6 @@ from dss.core.forms.service import (
     clear_awaiting_init_record,
     discovery_for_scheme,
     end_for_already_filed,
-    end_for_failed_call,
     end_for_form_errors,
     end_for_invalid_form,
     end_for_no_provider,
@@ -52,7 +46,6 @@ from dss.core.forms.service import (
     is_done,
     mask_pii_fields,
     validate_submission,
-    with_form_done,
     withhold_values,
 )
 from dss.core.intent.models import Ask
@@ -79,6 +72,7 @@ from dss.core.stream_response.service import ComposeStream
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
 from dss.orchestration.discovery import DiscoverProviders
+from dss.orchestration.form_filing import DetailsFiler, DetailsToFile, Filed
 from dss.orchestration.form_turn import (
     FormTurn,
     FormTurnCloser,
@@ -86,7 +80,6 @@ from dss.orchestration.form_turn import (
     ask_for_form_context,
     call_provider_action,
     redact_texts,
-    send_init,
     warn_if_auth_refused,
 )
 from dss.orchestration.orchestrator import (
@@ -107,13 +100,6 @@ from dss.ports.llm import LLMProvider
 from dss.ports.prompts import PromptProvider
 from dss.ports.scheme_catalog import SchemeCatalog
 from dss.ports.sinks import TelemetrySink, TurnSink
-
-
-@dataclass(frozen=True)
-class _FormToSend:
-    details: ValidSubmission
-    ask: Ask
-    action: ActionSchema
 
 
 @dataclass(frozen=True)
@@ -166,6 +152,11 @@ class FormPath:
         self._telemetry = telemetry
         self._clarification_text = clarification_text
         self._closer = FormTurnCloser(localize=components.localize, turns=turns)
+        self._filer = DetailsFiler(
+            forms=forms,
+            invocation_for=components.invocation_for,
+            clarification_text=clarification_text,
+        )
 
     async def run(
         self,
@@ -224,61 +215,35 @@ class FormPath:
                 end_for_session_not_kept(self._clarification_text), form_turn
             )
 
-        form = _FormToSend(details=details, ask=ask, action=action)
         decision = await self._moderate(redaction, form_turn)
         if decision.outcome is not Outcome.PROCEED:
             return await self._refuse(decision, form_turn)
-        provider = await self._find_form_provider(form.ask, form_turn)
+        provider = await self._find_form_provider(ask, form_turn)
         if provider is None:
             return await self._finish_turn(
-                end_for_no_provider(form.ask, self._clarification_text), form_turn
+                end_for_no_provider(ask, self._clarification_text), form_turn
             )
-        # One form waits for init at a time: this form's call replaces any
-        # other, even another scheme's, and even when this form needs no init.
-        session.update_forms(clear_awaiting_init_record(session.forms))
-        # Checked above for the session; here it picks the call: init first,
-        # and the form itself is sent once the init response comes back.
-        if form.action.needs_init():
-            return await self._send_init_and_await_response(
-                form_turn,
-                form.details,
-                provider=provider,
-                redaction=redaction,
-                session=session,
-            )
-        return await self._send_form_and_stream_answer(
-            form_turn, form, provider, redaction, session
-        )
-
-    async def _send_form_and_stream_answer(
-        self,
-        form_turn: _FormTurn,
-        form: _FormToSend,
-        provider: ProviderCapability,
-        redaction: _Redacted,
-        session: Session,
-    ) -> _Reply:
-        response = await self._call_provider_action(
+        filed = await self._filer.file(
             form_turn,
-            form.details,
-            form.action,
-            provider=provider,
+            DetailsToFile(
+                submission=form_turn.turn.input,
+                details=details,
+                action=action,
+                provider=provider,
+            ),
+            records=session.forms,
             visibility=redaction.visibility,
         )
-        if isinstance(response, Failure):
-            warn_if_auth_refused(response, form_turn.ctx)
-            return await self._finish_turn(
-                end_for_failed_call(
-                    redaction.turn.input,
-                    response,
-                    self._clarification_text,
-                    action=form.action,
-                ),
-                form_turn,
-            )
-        # Before the answer streams: a closed screen must still leave it done.
-        session.update_forms(with_form_done(session.forms, redaction.turn.input))
-        return self._stream_provider_answer(response, form.ask, redaction, form_turn)
+        match filed:
+            case Filed():
+                # Before the answer streams: a closed screen must still leave
+                # it done.
+                session.update_forms(filed.forms)
+                return self._stream_provider_answer(
+                    filed.response, ask, redaction, form_turn
+                )
+            case FlowDecision():
+                return await self._update_forms_and_end(filed, session, form_turn)
 
     async def _handle_init_response(
         self, form_turn: _FormTurn, session: Session
@@ -401,56 +366,6 @@ class FormPath:
         ):
             async for event in farmer_events:
                 yield event
-
-    async def _send_init_and_await_response(
-        self,
-        form_turn: _FormTurn,
-        details: ValidSubmission,
-        *,
-        provider: ProviderCapability,
-        redaction: _Redacted,
-        session: Session,
-    ) -> TurnFinished:
-        submission = redaction.turn.input
-        init = find_init_call(details, self._forms)
-        if not isinstance(init, InitCall):
-            return await self._finish_turn(
-                end_for_failed_init(
-                    init, details=submission, text=self._clarification_text
-                ),
-                form_turn,
-            )
-        init_reply = await send_init(
-            form_turn,
-            details.values,
-            init,
-            provider=provider,
-            invocation=self._components.invocation_for(form_turn.turn),
-            visibility=redaction.visibility,
-        )
-        if isinstance(init_reply, Failure | InitReplyWithoutChallenge):
-            return await self._finish_turn(
-                end_for_failed_init(
-                    init_reply, details=submission, text=self._clarification_text
-                ),
-                form_turn,
-            )
-        return await self._update_forms_and_end(
-            # The details are kept as typed, not masked: the call after the init
-            # response needs the real values, and the tags last one turn. A done
-            # form keeps none.
-            decide_after_sent_init(
-                session.forms,
-                form_turn.turn.input,
-                provider=provider,
-                init=init,
-                challenge=init_reply,
-                text=self._clarification_text,
-                now=datetime.now(UTC),
-            ),
-            session,
-            form_turn,
-        )
 
     async def _update_forms_and_end(
         self, decision: FlowDecision, session: Session, form_turn: _FormTurn
