@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from dss.adapters.observability.tracing import TurnRecorder
 from dss.core.channel.models import ClarificationText
 from dss.core.forms.challenge import InitReplyWithoutChallenge
 from dss.core.forms.init_flow import (
@@ -26,19 +27,27 @@ from dss.core.forms.registry import FormLookup
 from dss.core.forms.service import (
     clear_awaiting_init_record,
     end_for_failed_call,
+    end_for_unknown_form,
+    validate_submission,
     with_form_done,
     withhold_values,
 )
+from dss.core.intent.models import Ask
 from dss.core.planner.models import Failure
 from dss.core.provider_discovery.models import DiscoveredAnswer, ProviderCapability
 from dss.core.redaction.visibility import Visibility
-from dss.core.shared.models import UserTurn
+from dss.core.settlement.field_slots import submission_from_slots, text_form_id
+from dss.core.settlement.models import Frame
+from dss.core.shared.models import TextQuery, TurnContext, UserTurn
+from dss.orchestration.form_offer import find_forms, form_context_for
 from dss.orchestration.form_turn import (
     FormTurn,
     call_provider_action,
     send_init,
     warn_if_auth_refused,
 )
+from dss.orchestration.text_filing import TextFiling
+from dss.orchestration.turn import TurnResult
 from dss.ports.invocation import ProviderActionInvocation
 
 
@@ -154,4 +163,96 @@ class DetailsFiler:
             challenge=init_reply,
             text=self.clarification_text,
             now=datetime.now(UTC),
+        )
+
+
+@dataclass(frozen=True)
+class _TextForm:
+    ask: Ask
+    filing: DetailsToFile
+
+
+@dataclass(frozen=True)
+class TextFormFiler:
+    """Files each settled ask of a text-only turn that has a form: every field
+    it needs was asked for in text."""
+
+    filer: DetailsFiler
+
+    async def __call__(  # noqa: PLR0913
+        self,
+        turn: UserTurn[TextQuery],
+        *,
+        result: TurnResult,
+        ctx: TurnContext,
+        recorder: TurnRecorder,
+        records: FormRecords,
+        visibility: Visibility,
+    ) -> TextFiling:
+        form_turn = FormTurn(turn=turn, ctx=ctx, recorder=recorder)
+        filed: list[tuple[Ask, DiscoveredAnswer]] = []
+        # One at a time: each call's records are the next one's.
+        for text_form in self._find_text_forms(turn, result):
+            if text_form is None:
+                ending = end_for_unknown_form(self.filer.clarification_text)
+                return TextFiling(filed=tuple(filed), records=records, ending=ending)
+            outcome = await self.filer.file(
+                form_turn, text_form.filing, records=records, visibility=visibility
+            )
+            records = outcome.forms
+            if isinstance(outcome, FlowDecision):
+                return TextFiling(
+                    filed=tuple(filed), records=records, ending=outcome.ending
+                )
+            filed.append((text_form.ask, outcome.response))
+        return TextFiling(filed=tuple(filed), records=records)
+
+    def _find_text_forms(
+        self, turn: UserTurn[TextQuery], result: TurnResult
+    ) -> tuple[_TextForm | None, ...]:
+        """None for one whose details no longer pass the form's checks: the
+        pack changed since its fields were asked."""
+
+        frames = {settled.ask.id: settled.frame for settled in result.settlements}
+        with_forms = find_forms(result.discovery, self.filer.forms)
+        return tuple(
+            self._text_form(
+                discovered.ask,
+                frames[discovered.ask.id],
+                provider=discovered.capabilities[0],
+                submission_id=turn.transaction_id,
+            )
+            for discovered in result.discovery.asks
+            if discovered.ask.id in with_forms
+        )
+
+    def _text_form(
+        self,
+        ask: Ask,
+        frame: Frame,
+        *,
+        provider: ProviderCapability,
+        submission_id: str,
+    ) -> _TextForm | None:
+        context = form_context_for(ask)
+        action = self.filer.forms.action_schema(context) if context else None
+        if context is None or action is None:
+            return None
+        submission = submission_from_slots(
+            context,
+            frame.slots,
+            form_id=text_form_id(ask.id),
+            submission_id=submission_id,
+        )
+        details = validate_submission(submission, self.filer.forms)
+        if not isinstance(details, ValidSubmission):
+            return None
+        return _TextForm(
+            ask=ask,
+            filing=DetailsToFile(
+                submission=submission,
+                details=details,
+                action=action,
+                provider=provider,
+            ),
         )

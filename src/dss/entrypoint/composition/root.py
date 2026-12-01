@@ -104,6 +104,7 @@ from dss.orchestration.discovery import (
     build_discover_providers,
 )
 from dss.orchestration.form_action_path import FormActionPath
+from dss.orchestration.form_filing import DetailsFiler, TextFormFiler
 from dss.orchestration.form_path import FormPath, FormPathComponents
 from dss.orchestration.network_sender import (
     NetworkSenderFor,
@@ -353,6 +354,13 @@ def _build_text_path(settings: Settings, wiring: _Wiring) -> TextPath:
         edge_translation=EdgeTranslation(routes=boot.translation_routes),
         forms=wiring.forms,
         settle_asks=wiring.settle_asks,
+        file_text_forms=TextFormFiler(
+            DetailsFiler(
+                forms=wiring.forms,
+                invocation_for=wiring.network.invocation_for,
+                clarification_text=boot.clarification_text,
+            )
+        ),
     )
 
 

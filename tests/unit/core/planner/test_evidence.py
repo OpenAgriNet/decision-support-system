@@ -6,7 +6,11 @@ import pytest
 
 from dss.core.forms.models import FormContext, FormDefinition
 from dss.core.intent.models import InteractionType, SubjectCategory
-from dss.core.planner.evidence import assemble_evidence, merge_unsettled
+from dss.core.planner.evidence import (
+    assemble_evidence,
+    merge_unsettled,
+    with_filed_answers,
+)
 from dss.core.planner.models import (
     AskEvidence,
     Attempted,
@@ -529,3 +533,24 @@ def test_merge_refuses_a_settled_ask_without_evidence() -> None:
 
     with pytest.raises(ValueError, match="no evidence for settled ask 1"):
         merge_unsettled(_RAIN_WAITS_POTATO_SETTLED, settled=settled)
+
+
+def test_a_filed_form_joins_the_evidence_after_its_sources() -> None:
+    """A text journey's form is filed in code, not by the planner. Its answer
+    is cited after the planner's sources, so no number is used twice."""
+
+    planned = assemble_evidence([(0, MANDI_PRICE)], asks=(PRICE_ASK,))
+
+    evidence = with_filed_answers(planned, [(ADVISORY_ASK, KNOWLEDGE_ADVISORY)])
+
+    assert [source.id for source in evidence.sources] == ["1", "2"]
+    assert [result.ask_id for result in _results(evidence)] == [0, 2]
+
+
+def test_a_filed_answer_replaces_the_empty_entry_for_its_ask() -> None:
+    planned = assemble_evidence([], asks=(PRICE_ASK,))
+
+    evidence = with_filed_answers(planned, [(PRICE_ASK, MANDI_PRICE)])
+
+    (entry,) = evidence.ask_evidences
+    assert entry.is_served

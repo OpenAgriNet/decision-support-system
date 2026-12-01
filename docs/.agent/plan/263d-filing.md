@@ -27,7 +27,7 @@ What is missing:
   offered.
 - `find_waiting_flow` → the init response → `decide_after_failed_init_response`
   (a wrong OTP asks again; a refusal ends).
-- `with_form_done` / `is_done`: a form is never filed twice.
+- `with_form_done`: a filed form is marked done.
 - `build_action_attributes`: the call's body from every field's source.
 - The answer streamed by the composer, with PII masked and revealed.
 
@@ -72,19 +72,20 @@ Each step: test first, then code, full suite green, review, one commit.
 2. **Details from a stored ask** (tier 1). Build a `FormSubmission` from the
    ask's form and its stored values; `validate_submission` checks it. A value
    that no longer passes is asked again.
-3. **No form block for a text-only client** (tier 3). `find_forms` skips a
-   text-only turn's asks.
-4. **File, no init** (tier 3). A settled text-only ask with a form is
-   filed in the same turn: done, the answer streamed. Filed twice →
-   "already filed".
-5. **Init and the OTP question** (tier 3). The scheme needs init: init sent,
+3. **File, no init** (tier 1 + 3). A text-only turn gets no form block: each
+   settled ask with a form is filed in code before the planner runs, and
+   the planner plans only the other asks. The provider's answer joins the
+   evidence, cited after the planner's sources, and the composer words it.
+   A failed call ends the turn with the form path's answer. A filed ask is
+   closed, so it is never filed twice.
+4. **Init and the OTP question** (tier 3). The scheme needs init: init sent,
    waiting entry saved, the OTP field marked asked, the composer asks for
    it. No session kept (no Redis) → the form path's "session not kept"
    answer.
-6. **The OTP answer** (tier 3). Intent reads the OTP; the init response is
+5. **The OTP answer** (tier 3). Intent reads the OTP; the init response is
    sent with the saved details; done; the answer streamed. A wrong OTP asks
    again. The OTP is never in the saved session.
-7. **Docs.** ADR-0028 (still proposed) amended: filing, OTP;
+6. **Docs.** ADR-0028 (still proposed) amended: filing, OTP;
    `DSS_ARCHITECTURE.md`; tech-stack line; index.
 
 ## Not in D

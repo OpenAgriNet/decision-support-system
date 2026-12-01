@@ -34,6 +34,7 @@ from tests.support.fakes import (
     FakeTranslator,
 )
 from tests.support.settlement import settles_every_ask
+from tests.support.text_filing import files_nothing
 
 
 def drive(runner: TurnRunner, turn: UserTurn, ctx: TurnContext) -> list[TurnEvent]:
@@ -108,6 +109,7 @@ def test_the_orchestrator_satisfies_the_port(a_turn, a_context):
         edge_translation=EdgeTranslation(routes={}),
         forms=FormRegistry(),
         settle_asks=settles_every_ask,
+        file_text_forms=files_nothing,
     )
     runner = Orchestrator(
         paths={TextQuery: text_path},

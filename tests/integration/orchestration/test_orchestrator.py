@@ -34,6 +34,7 @@ from dss.core.intent.models import (
     InteractionType,
     OpenAskStatus,
     OpenAskUpdate,
+    Scheme,
     SubjectCategory,
 )
 from dss.core.moderation.models import Outcome
@@ -45,7 +46,7 @@ from dss.core.policy.models import (
     LlmPolicy,
     PolicyExample,
 )
-from dss.core.provider_discovery.models import DiscoveryResult
+from dss.core.provider_discovery.models import DiscoveryResult, FailureClass
 from dss.core.settlement.ask_state import AskStatus, InputState, StoredAsk
 from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
@@ -68,6 +69,7 @@ from dss.core.shared.models import (
     ClaimDelta,
     Geometry,
     Location,
+    ProviderAction,
     RefusalBlock,
     TextBlock,
     TextQuery,
@@ -82,6 +84,7 @@ from dss.core.shared.models import (
 )
 from dss.core.shared.session_state import SessionState
 from dss.core.translation.service import EdgeTranslation
+from dss.orchestration.form_filing import DetailsFiler, TextFormFiler
 from dss.orchestration.orchestrator import (
     Components,
     NoPathForInputTypeError,
@@ -94,6 +97,7 @@ from dss.orchestration.redaction import RedactTexts, pass_through
 from dss.orchestration.session import NoSessionStore, Sessions, SessionStore
 from dss.orchestration.settlement import SettleAsks
 from dss.ports.area_lookup import AreaMatch
+from dss.ports.invocation import ProviderActionFailedError
 from tests.support.asks import an_ask, numbered
 from tests.support.discovery import a_discovery, a_priority, discovered
 from tests.support.evidence import ANY_ASK, build_evidence
@@ -102,8 +106,13 @@ from tests.support.fakes import (
     FakeLocalizer,
     FakePromptProvider,
     FakeSchemeCatalog,
+    RecordingActionInvocation,
 )
-from tests.support.grievance_pack import PMKISAN_SUPPORT, find_action_schema
+from tests.support.grievance_pack import (
+    PMKISAN_SUPPORT,
+    build_grievance_forms,
+    find_action_schema,
+)
 from tests.support.key_value import (
     FailingReadStore,
     FailingReleaseStore,
@@ -329,8 +338,11 @@ def _build(
     forms: FormLookup | None = None,
     scheme_catalog: FakeSchemeCatalog | None = None,
     sessions: Sessions | None = None,
+    invocation: RecordingActionInvocation | None = None,
 ) -> tuple[Orchestrator, MemoryTurnSink]:
     turns = MemoryTurnSink()
+    forms = forms or FormRegistry()
+    invocation = invocation or RecordingActionInvocation()
     text_path = TextPath(
         intent_llm=intent_llm or _FakeIntentLLM(intent),
         moderation_llm=moderation_llm or _FakeModerationLLM(violated=violated),
@@ -350,8 +362,15 @@ def _build(
         area_lookup=area_lookup or FakeAreaLookup({"pune": [_PUNE_MATCH]}),
         clarification_text=load_clarification_text(),
         edge_translation=edge_translation or EdgeTranslation(routes={}),
-        forms=forms or FormRegistry(),
+        forms=forms,
         settle_asks=settle_asks,
+        file_text_forms=TextFormFiler(
+            DetailsFiler(
+                forms=forms,
+                invocation_for=lambda _: invocation,
+                clarification_text=load_clarification_text(),
+            )
+        ),
     )
     orch = Orchestrator(
         paths={TextQuery: text_path},
@@ -1334,3 +1353,178 @@ async def test_a_refused_turn_keeps_no_asks() -> None:
     await _collect(orch)
 
     assert store.set_calls == []
+
+
+_PMFBY_SUPPORT = FormContext(scheme="PMFBY", category="Grievance", action="support")
+_PMFBY_DESK = build_capability(
+    provider_id="pmfby-desk",
+    provider_name="PMFBY desk",
+    capability="openagrinet:Grievance",
+    resource_id="res:pmfby:grievance",
+    observed_categories=("Grievance",),
+)
+_PMFBY_COMPLAINT = an_ask(
+    subject_categories=SubjectCategory.GRIEVANCE,
+    interaction_type=InteractionType.ACT,
+    scheme=Scheme(code="PMFBY", name="Pradhan Mantri Fasal Bima Yojana"),
+    action=ProviderAction.SUPPORT,
+)
+_PMFBY_VALUES = {
+    "enrolmentId": "PMF1234567",
+    "applicantMobile": "9876543210",
+    "cropYear": "2025",
+    "season": "Kharif",
+    "grievance.description": "Claim not paid",
+}
+
+
+def _settles_pmfby_fields(asks, **_):
+    """Every field of PMFBY's form given: the complaint is settled."""
+
+    slots = build_field_slots(
+        find_action_schema(_PMFBY_SUPPORT), provider=_PMFBY_DESK, values=_PMFBY_VALUES
+    )
+    return tuple(
+        AskSettlement(ask, Settled(Frame(slots)), Frame(slots)) for ask in asks
+    )
+
+
+def _text_only(turn: UserTurn) -> UserTurn:
+    return turn.model_copy(update={"accepts_forms": False})
+
+
+def _build_pmfby_journey(**overrides):
+    return _build(
+        intent=IntentClassification(
+            asks=(
+                ClassifiedAsk(
+                    subject_categories=SubjectCategory.GRIEVANCE,
+                    interaction_type=InteractionType.ACT,
+                    scheme=_PMFBY_COMPLAINT.scheme,
+                    action=ProviderAction.SUPPORT,
+                ),
+            )
+        ),
+        discovery=a_discovery(
+            discovered(_PMFBY_COMPLAINT, capabilities=(_PMFBY_DESK,))
+        ),
+        forms=build_grievance_forms(),
+        settle_asks=_settles_pmfby_fields,
+        **overrides,
+    )
+
+
+async def test_a_text_only_clients_settled_form_is_filed() -> None:
+    """Every field was asked in text: the details go to the provider, and the
+    composer words its answer. No form block."""
+
+    invocation = RecordingActionInvocation({"ticket": "PMFBY-77"})
+    compose = _FakeCompose("Your complaint is filed, ticket PMFBY-77 [1].")
+    plan = _FakePlan(_ANSWERED_EVIDENCE)
+    orch, _ = _build_pmfby_journey(plan=plan, compose=compose, invocation=invocation)
+
+    events = await _collect(orch, _text_only(_turn("Claim not paid")))
+
+    (call,) = invocation.calls
+    assert call.action is ProviderAction.SUPPORT
+    assert call.attributes["grievance"]["description"] == "Claim not paid"
+    assert plan.calls == 0
+    (entry,) = compose.evidence.ask_evidences
+    assert entry.is_served
+    assert not any(isinstance(block, FormBlock) for block in events[-1].content)
+
+
+async def test_a_form_filed_in_text_is_done_in_the_session() -> None:
+    store = FakeKeyValueStore()
+    orch, _ = _build_pmfby_journey(
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("Filed [1]."),
+        invocation=RecordingActionInvocation({"ticket": "PMFBY-77"}),
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch, _text_only(_turn("Claim not paid")))
+
+    state = _saved_state(store)
+    (done,) = state.forms.values()
+    assert isinstance(done, FormDone)
+    (kept,) = state.asks
+    assert kept.status is AskStatus.SETTLED
+
+
+async def test_a_client_that_shows_forms_is_still_offered_the_form() -> None:
+    invocation = RecordingActionInvocation()
+    plan = _FakePlan(_ANSWERED_EVIDENCE)
+    orch, _ = _build_pmfby_journey(
+        plan=plan, compose=_FakeCompose("Here is the form."), invocation=invocation
+    )
+
+    await _collect(orch, _turn("Claim not paid"))
+
+    assert invocation.calls == []
+    assert list(plan.awaiting) == [0]
+
+
+async def test_a_refused_filing_ends_the_turn_with_the_form_paths_answer() -> None:
+    invocation = RecordingActionInvocation(
+        failure=ProviderActionFailedError(
+            ProviderAction.SUPPORT,
+            "openagrinet:Grievance",
+            503,
+            FailureClass.TRANSIENT,
+        )
+    )
+    compose = _FakeCompose("unused")
+    orch, _ = _build_pmfby_journey(
+        plan=_FakePlan(_ANSWERED_EVIDENCE), compose=compose, invocation=invocation
+    )
+
+    events = await _collect(orch, _text_only(_turn("Claim not paid")))
+
+    assert compose.calls == 0
+    assert events[-1].outcome.status is not TurnStatus.ANSWERED
+
+
+async def test_the_planner_answers_the_other_asks_beside_a_filed_form() -> None:
+    """ "Wheat price, and my claim was not paid": the price is the planner's,
+    the complaint was filed in code."""
+
+    complaint = _PMFBY_COMPLAINT.model_copy(update={"id": 1})
+
+    def settle(asks, **_):
+        price, filed = asks
+        return (
+            AskSettlement(price, Settled(Frame(slots=()))),
+            *_settles_pmfby_fields((filed,)),
+        )
+
+    plan = _FakePlan(_ANSWERED_EVIDENCE)
+    compose = _FakeCompose("Wheat is 2,275 Rs [1]. Filed [2].")
+    orch, _ = _build(
+        intent=IntentClassification(
+            asks=(
+                *_one_ask().asks,
+                ClassifiedAsk(
+                    subject_categories=SubjectCategory.GRIEVANCE,
+                    interaction_type=InteractionType.ACT,
+                    scheme=complaint.scheme,
+                    action=ProviderAction.SUPPORT,
+                ),
+            )
+        ),
+        discovery=a_discovery(
+            discovered(capabilities=(CAPABILITY,)),
+            discovered(complaint, capabilities=(_PMFBY_DESK,)),
+        ),
+        forms=build_grievance_forms(),
+        settle_asks=settle,
+        plan=plan,
+        compose=compose,
+        invocation=RecordingActionInvocation({"ticket": "PMFBY-77"}),
+    )
+
+    await _collect(orch, _text_only(_turn("Wheat price, and my claim")))
+
+    assert [discovered.ask.id for discovered in plan.discovery.asks] == [0]
+    assert [source.id for source in compose.evidence.sources] == ["1", "2"]
+    assert all(entry.is_served for entry in compose.evidence.ask_evidences)

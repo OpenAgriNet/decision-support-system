@@ -77,13 +77,17 @@ from dss.core.channel.service import (
     no_match_answer,
     pick_lists,
 )
-from dss.core.forms.models import FormDefinition
+from dss.core.forms.models import FlowEnding, FormDefinition
 from dss.core.forms.registry import FormLookup
 from dss.core.forms.service import offer_form
 from dss.core.intent.models import AskId, Intent
 from dss.core.moderation.messages import messages_for
 from dss.core.moderation.models import ModerationDecision, Outcome
-from dss.core.planner.evidence import group_by_ask, merge_unsettled
+from dss.core.planner.evidence import (
+    group_by_ask,
+    merge_unsettled,
+    with_filed_answers,
+)
 from dss.core.planner.models import Evidence, Verdict
 from dss.core.policy.models import Policy
 from dss.core.provider_discovery.models import DiscoveryResult
@@ -126,6 +130,7 @@ from dss.orchestration.stage_content import (
     cited_sources_text,
     evidence_text,
 )
+from dss.orchestration.text_filing import FileTextForms, TextFiling
 from dss.orchestration.translation import translate_in, translate_out
 from dss.orchestration.turn import TurnResult, run_turn
 from dss.ports.area_lookup import AreaLookup
@@ -312,6 +317,7 @@ class TextPath:
         edge_translation: EdgeTranslation,
         forms: FormLookup,
         settle_asks: SettleAsks,
+        file_text_forms: FileTextForms,
     ) -> None:
         self._intent_llm = intent_llm
         self._moderation_llm = moderation_llm
@@ -332,6 +338,7 @@ class TextPath:
         # wiring mistake look like a deployment that serves no forms.
         self._forms = forms
         self._settle_asks = settle_asks
+        self._file_text_forms = file_text_forms
 
     async def run(
         self,
@@ -435,6 +442,15 @@ class TextPath:
             return
 
         self._record_asks(result.intent, ctx, recorder)
+        filing = await self._file_forms_asked_in_text(
+            turn,
+            result,
+            ctx=ctx,
+            recorder=recorder,
+            visibility=visibility,
+            session=session,
+        )
+        session.update_forms(filing.records)
         # Before the no-match exit: a message that only drops a journey has no
         # asks, and the drop must still be kept.
         session.update_asks(
@@ -449,17 +465,29 @@ class TextPath:
             yield await self._no_match(turn)
             return
 
+        if filing.ending is not None:
+            yield await self._fixed_reply(filing.ending, turn=turn)
+            return
+
         # The turn keeps discovery for the settled asks only, so only those get a
-        # form. The rest wait on the farmer.
-        awaiting = find_forms(result.discovery, self._forms)
+        # form. The rest wait on the farmer. A text-only client's were filed.
+        awaiting = (
+            find_forms(result.discovery, self._forms) if turn.accepts_forms else {}
+        )
         # Fixed text, as ADR-0018 has it, only when no ask needs a question.
         if result.is_every_ask_settled and _nobody_serves(result.discovery):
             yield await self._unserved_reply(result, turn=turn)
             return
 
         evidence = await self._settled_evidence(
-            turn, result, ctx=ctx, visibility=visibility, awaiting=awaiting
+            turn,
+            _without_filed_asks(result, filing),
+            ctx=ctx,
+            visibility=visibility,
+            awaiting=awaiting,
         )
+        if filing.filed:
+            evidence = with_filed_answers(evidence, filing.filed)
         if not result.is_every_ask_settled:
             evidence = merge_unsettled(result.settlements, settled=evidence)
         # `aclosing`: closing this generator does not reach the composer's.
@@ -476,6 +504,38 @@ class TextPath:
         ) as events:
             async for event in events:
                 yield event
+
+    async def _file_forms_asked_in_text(  # noqa: PLR0913
+        self,
+        turn: UserTurn[TextQuery],
+        result: TurnResult,
+        *,
+        ctx: TurnContext,
+        recorder: TurnRecorder,
+        visibility: Visibility,
+        session: Session,
+    ) -> TextFiling:
+        if turn.accepts_forms:
+            return TextFiling(filed=(), records=session.forms)
+        return await self._file_text_forms(
+            turn,
+            result=result,
+            ctx=ctx,
+            recorder=recorder,
+            records=session.forms,
+            visibility=visibility,
+        )
+
+    async def _fixed_reply(
+        self, ending: FlowEnding, *, turn: UserTurn[TextQuery]
+    ) -> TurnFinished:
+        outcome = outcome_for(
+            ending.status, ending.cause, retry_after_seconds=ending.retry_after_seconds
+        )
+        answer = await localize_answer(
+            ending.answer, self._components.localize, turn=turn
+        )
+        return build_turn_finished(outcome, answer)
 
     async def _understand(
         self,
@@ -796,6 +856,19 @@ def _asks_to_keep(settlements: Sequence[AskSettlement]) -> tuple[StoredAsk, ...]
             asked=_asked_this_turn(ask_settlement.settlement),
         )
         for ask_settlement in settlements
+    )
+
+
+def _without_filed_asks(result: TurnResult, filing: TextFiling) -> TurnResult:
+    """The planner never sees an ask whose form was filed in code."""
+
+    planned_ids = frozenset(
+        discovered.ask.id
+        for discovered in result.discovery.asks
+        if discovered.ask.id not in filing.filed_ask_ids
+    )
+    return result.model_copy(
+        update={"discovery": result.discovery.narrowed_to(planned_ids)}
     )
 
 
