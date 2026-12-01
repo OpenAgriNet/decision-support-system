@@ -138,13 +138,7 @@ async def test_the_sessions_open_asks_reach_the_prompt() -> None:
 
     prompts = FakePromptProvider()
     brief = OpenAskBrief(
-        number=1,
-        category="Grievance",
-        scheme="PM-KISAN",
-        action="support",
-        given=("Grievance category code",),
-        missing=("Enrolment ID",),
-        asked=("Enrolment ID",),
+        ask_id=4, category="Grievance", scheme="PM-KISAN", action="support", fields=()
     )
 
     await classify_intent(

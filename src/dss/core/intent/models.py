@@ -279,41 +279,64 @@ class OpenAskStatus(StrEnum):
     DROPPED = "dropped"
 
 
-class OpenAskReading(BaseModel):
-    """What the latest query means for one open request, named by its number
-    in the list."""
+class ReadValue(BaseModel):
+    """A value the latest query gives for one field of an open request."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    number: int
+    field: str = Field(description="The field's name exactly as listed.")
+    value: str = Field(
+        description="As the user wrote it; for a field with choices, one choice "
+        "exactly as listed."
+    )
+
+
+class OpenAskUpdate(BaseModel):
+    """What the latest query means for one open request, named by its ask_id."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ask_id: int
     status: OpenAskStatus
+    # Only for a request that continues. Never a guess.
+    values: tuple[ReadValue, ...] = ()
 
 
 class IntentClassification(BaseModel):
     """Every ask in the user's query, each with the place the user named for
-    it, and how sure you are. One reading per open request listed, if any.
+    it, and how sure you are. One update per open request listed, if any.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     asks: tuple[ClassifiedAsk, ...] = ()
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
-    open_ask_readings: tuple[OpenAskReading, ...] = ()
+    open_ask_updates: tuple[OpenAskUpdate, ...] = ()
 
 
-class OpenAskBrief(BaseModel):
-    """An open request as intent is told of it: field labels, never values,
-    so the farmer's details stay out of the model."""
+class OpenFieldBrief(BaseModel):
+    """One field of an open request: whether we have it, never its value."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    number: int  # from 1, in the session's order
+    name: str
+    label: str
+    is_given: bool
+    is_asked: bool
+    choices: tuple[str, ...] = ()
+
+
+class OpenAskBrief(BaseModel):
+    """An open request as intent is told of it. No value the farmer gave ever
+    reaches the model."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ask_id: int
     category: str
     scheme: str | None
     action: str | None
-    given: tuple[str, ...]
-    missing: tuple[str, ...]
-    asked: tuple[str, ...]
+    fields: tuple[OpenFieldBrief, ...]
 
 
 class Intent(BaseModel):

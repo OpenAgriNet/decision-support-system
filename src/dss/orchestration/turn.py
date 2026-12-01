@@ -240,7 +240,7 @@ async def run_turn(  # noqa: PLR0913
             classification, turn, lookup=area_lookup, nearest_max_km=nearest_max_km
         )
         joined = join_open_asks(
-            read.asks, session_asks, readings=classification.open_ask_readings
+            read.asks, session_asks, updates=classification.open_ask_updates
         )
         intent = read.model_copy(update={"asks": joined.asks})
         open_asks_left = joined.open_asks

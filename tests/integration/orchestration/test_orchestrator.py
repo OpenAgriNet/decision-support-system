@@ -32,8 +32,8 @@ from dss.core.intent.models import (
     ClassifiedAsk,
     IntentClassification,
     InteractionType,
-    OpenAskReading,
     OpenAskStatus,
+    OpenAskUpdate,
     SubjectCategory,
 )
 from dss.core.moderation.models import Outcome
@@ -1281,7 +1281,7 @@ async def test_a_dropped_journey_is_kept_closed_in_the_session() -> None:
     store.values["c1:s1"] = SessionState(asks=(complaint,)).model_dump_json()
     orch, _ = _build(
         intent=IntentClassification(
-            open_ask_readings=(OpenAskReading(number=1, status=OpenAskStatus.DROPPED),)
+            open_ask_updates=(OpenAskUpdate(ask_id=0, status=OpenAskStatus.DROPPED),)
         ),
         discovery=_served_discovery(),
         plan=_FakePlan(_ANSWERED_EVIDENCE),

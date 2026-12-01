@@ -10,8 +10,8 @@ from dss.core.intent.models import (
     Ask,
     GuessedScheme,
     InteractionType,
-    OpenAskReading,
     OpenAskStatus,
+    OpenAskUpdate,
     Scheme,
     SubjectCategory,
 )
@@ -224,8 +224,8 @@ def test_another_scheme_is_another_ask() -> None:
     assert len(joined.open_asks) == 1
 
 
-def _read(number: int, status: OpenAskStatus) -> OpenAskReading:
-    return OpenAskReading(number=number, status=status)
+def _update(ask_id: int, status: OpenAskStatus) -> OpenAskUpdate:
+    return OpenAskUpdate(ask_id=ask_id, status=status)
 
 
 def test_intent_says_an_open_ask_goes_on_beside_a_new_question() -> None:
@@ -234,7 +234,7 @@ def test_intent_says_an_open_ask_goes_on_beside_a_new_question() -> None:
     joined = join_open_asks(
         (_RAIN,),
         (_open(_kisan_complaint(0)),),
-        readings=(_read(1, OpenAskStatus.CONTINUES),),
+        updates=(_update(0, OpenAskStatus.CONTINUES),),
     )
 
     assert [(ask.id, ask.subject_category) for ask in joined.asks] == [
@@ -248,7 +248,7 @@ def test_intent_says_an_open_ask_waits_on_a_message_with_no_ask() -> None:
 
     waiting = _open(_kisan_complaint(0))
 
-    joined = join_open_asks((), (waiting,), readings=(_read(1, OpenAskStatus.WAITS),))
+    joined = join_open_asks((), (waiting,), updates=(_update(0, OpenAskStatus.WAITS),))
 
     assert joined.asks == ()
     assert joined.open_asks == (waiting,)
@@ -256,7 +256,7 @@ def test_intent_says_an_open_ask_waits_on_a_message_with_no_ask() -> None:
 
 def test_a_dropped_ask_is_closed_as_dropped() -> None:
     joined = join_open_asks(
-        (), (_open(_kisan_complaint(0)),), readings=(_read(1, OpenAskStatus.DROPPED),)
+        (), (_open(_kisan_complaint(0)),), updates=(_update(0, OpenAskStatus.DROPPED),)
     )
 
     (closed,) = joined.dropped
@@ -264,34 +264,40 @@ def test_a_dropped_ask_is_closed_as_dropped() -> None:
     assert closed.status is AskStatus.DROPPED
 
 
-def test_a_reading_for_a_number_not_listed_is_ignored() -> None:
+def test_an_update_for_an_ask_not_open_is_ignored() -> None:
     joined = join_open_asks(
-        (), (_open(_kisan_complaint(0)),), readings=(_read(7, OpenAskStatus.DROPPED),)
+        (), (_open(_kisan_complaint(0)),), updates=(_update(7, OpenAskStatus.DROPPED),)
     )
 
     assert len(joined.asks) == 1
 
 
-def test_intent_is_told_each_open_ask_by_labels_never_values() -> None:
+def test_intent_is_told_each_open_ask_by_id_and_fields_never_values() -> None:
     stored = store_ask(
-        _kisan_complaint(0),
-        _with_value("grievance.category.code", "G001"),
+        _kisan_complaint(4),
+        _with_value("enrolmentId", "PMK1234567"),
         is_settled=False,
         asked=("grievance.description",),
     )
 
     (brief,) = brief_open_asks((stored,))
 
-    assert (brief.number, brief.category, brief.scheme, brief.action) == (
-        1,
+    assert (brief.ask_id, brief.category, brief.scheme, brief.action) == (
+        4,
         "Grievance",
         "PM-KISAN",
         "support",
     )
-    assert brief.given == ("Grievance category code",)
-    assert brief.missing == ("Enrolment id", "Grievance description")
-    assert brief.asked == ("Grievance description",)
-    assert "G001" not in brief.model_dump_json()
+    fields = {field.name: field for field in brief.fields}
+    assert list(fields) == [
+        "enrolmentId",
+        "grievance.category.code",
+        "grievance.description",
+    ]
+    assert fields["enrolmentId"].is_given
+    assert fields["grievance.description"].is_asked
+    assert fields["grievance.category.code"].choices[:2] == ("G001", "G002")
+    assert "PMK1234567" not in brief.model_dump_json()
 
 
 def test_a_new_ask_gets_an_id_no_ask_in_the_session_has() -> None:

@@ -20,8 +20,8 @@ from dss.core.intent.models import (
     Intent,
     IntentClassification,
     InteractionType,
-    OpenAskReading,
     OpenAskStatus,
+    OpenAskUpdate,
     PlaceSource,
     ResolvedPlace,
     Scheme,
@@ -544,7 +544,7 @@ async def test_intent_is_told_the_open_asks_and_a_dropped_one_is_closed() -> Non
 
     prompts = FakePromptProvider()
     dropped = IntentClassification(
-        open_ask_readings=(OpenAskReading(number=1, status=OpenAskStatus.DROPPED),)
+        open_ask_updates=(OpenAskUpdate(ask_id=4, status=OpenAskStatus.DROPPED),)
     )
 
     result = await run_turn(

@@ -30,6 +30,7 @@ from dss.core.intent.models import (
     ClassifiedAsk,
     InteractionType,
     OpenAskBrief,
+    OpenFieldBrief,
     Scheme,
     SchemeEntry,
     SubjectCategory,
@@ -221,27 +222,39 @@ def test_intent_prompt_renders_the_history() -> None:
 
 
 _OPEN_COMPLAINT = OpenAskBrief(
-    number=1,
+    ask_id=4,
     category="Grievance",
     scheme="PM-KISAN",
     action="support",
-    given=("Grievance category code",),
-    missing=("Enrolment ID", "Grievance description"),
-    asked=("Enrolment ID",),
+    fields=(
+        OpenFieldBrief(
+            name="enrolmentId", label="Enrolment id", is_given=False, is_asked=True
+        ),
+        OpenFieldBrief(
+            name="grievance.category.code",
+            label="Grievance category code",
+            is_given=True,
+            is_asked=False,
+            choices=("G001", "G002"),
+        ),
+    ),
 )
 
 
-def test_intent_prompt_lists_each_open_ask_by_what_is_given_and_missing() -> None:
-    """Labels only, never a value: the farmer's values stay out of the model."""
+def test_intent_prompt_lists_each_open_ask_and_its_fields() -> None:
+    """By id, so intent can name it back, and each field by name, so a value
+    comes back for the right one."""
 
     prompt = _intent_prompt(open_asks=(_OPEN_COMPLAINT,))
 
-    assert "1. Grievance / PM-KISAN / support" in prompt
-    assert "given: Grievance category code" in prompt
-    assert "missing: Enrolment ID, Grievance description" in prompt
-    assert "asked last: Enrolment ID" in prompt
-    for status in ("continues", "waits", "dropped"):
-        assert status in prompt
+    assert "ask 4: Grievance / PM-KISAN / support" in prompt
+    assert "- enrolmentId (Enrolment id): missing, asked last" in prompt
+    assert (
+        "- grievance.category.code (Grievance category code): given; "
+        "one of G001, G002" in prompt
+    )
+    for word in ("continues", "waits", "dropped", "open_ask_updates", "values"):
+        assert word in prompt
 
 
 def test_intent_prompt_without_open_asks_has_no_open_section() -> None:
@@ -250,7 +263,7 @@ def test_intent_prompt_without_open_asks_has_no_open_section() -> None:
 
 @pytest.mark.parametrize("lang", ["en", "hi"])
 def test_every_intent_prompt_lists_the_open_asks(lang: str) -> None:
-    assert "1. Grievance / PM-KISAN / support" in _intent_prompt(
+    assert "ask 4: Grievance / PM-KISAN / support" in _intent_prompt(
         open_asks=(_OPEN_COMPLAINT,), lang=lang
     )
 

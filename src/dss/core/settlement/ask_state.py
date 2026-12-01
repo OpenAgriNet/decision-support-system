@@ -16,8 +16,9 @@ from dss.core.intent.models import (
     AskId,
     GuessedScheme,
     OpenAskBrief,
-    OpenAskReading,
     OpenAskStatus,
+    OpenAskUpdate,
+    OpenFieldBrief,
     Scheme,
     UnlistedScheme,
 )
@@ -49,6 +50,8 @@ class StoredField(BaseModel):
     # None until we have one. Never the OTP's: it is used and dropped.
     value: JsonScalar | None = None
     input_state: InputState = InputState.PENDING
+    # The pack's allowed values, so intent can map "paisa nahi aaya" to one.
+    choices: tuple[str, ...] = ()
 
 
 class StoredAsk(BaseModel):
@@ -86,6 +89,9 @@ def _store_field(slot: Slot, *, is_asked: bool) -> StoredField:
         name=slot.name,
         value=_kept_value(slot),
         input_state=_input_state_of(slot, is_asked=is_asked),
+        choices=tuple(str(choice) for choice in slot.field.allowed_values)
+        if slot.field is not None
+        else (),
     )
 
 
@@ -127,25 +133,25 @@ def join_open_asks(
     new_asks: Sequence[Ask],
     stored: Sequence[StoredAsk],
     *,
-    readings: Sequence[OpenAskReading] = (),
+    updates: Sequence[OpenAskUpdate] = (),
 ) -> JoinedAsks:
-    """`readings` are intent's, one per open ask by its number in
-    `brief_open_asks`. A new ask that is an open one goes on with its stored
-    values, whatever intent read. An open ask intent did not read goes on when
-    the message names no ask of its own (a bare reply), and waits otherwise:
-    asking for its fields beside an unrelated question would nag."""
+    """`updates` are intent's, one per open ask, by the ask's id. A new ask
+    that is an open one goes on with its stored values, whatever intent read.
+    An open ask intent said nothing of goes on when the message names no ask
+    of its own (a bare reply), and waits otherwise: asking for its fields
+    beside an unrelated question would nag."""
 
     stored_open = [ask for ask in stored if ask.status is AskStatus.OPEN]
     matches = {ask.id: _find_same(ask, stored_open) for ask in new_asks}
     named = [match for match in matches.values() if match is not None]
-    reading_by_number = {reading.number: reading.status for reading in readings}
+    status_by_id = {update.ask_id: update.status for update in updates}
     statuses = [
         _status_of(
-            reading_by_number.get(number),
+            status_by_id.get(open_ask.ask.id),
             is_named=open_ask in named,
             has_new_asks=bool(new_asks),
         )
-        for number, open_ask in enumerate(stored_open, start=1)
+        for open_ask in stored_open
     ]
     with_status = list(zip(stored_open, statuses, strict=True))
     going_on = [
@@ -218,31 +224,30 @@ def _closed_as_dropped(open_ask: StoredAsk) -> StoredAsk:
 
 
 def brief_open_asks(stored: Sequence[StoredAsk]) -> tuple[OpenAskBrief, ...]:
-    """Numbered as `join_open_asks` reads intent's answer. Labels only: the
-    farmer's values never reach the model."""
+    """What intent is told of each open ask. Never a value the farmer gave."""
 
-    stored_open = [ask for ask in stored if ask.status is AskStatus.OPEN]
     return tuple(
-        _brief(number, open_ask) for number, open_ask in enumerate(stored_open, start=1)
+        _brief(open_ask) for open_ask in stored if open_ask.status is AskStatus.OPEN
     )
 
 
-def _brief(number: int, open_ask: StoredAsk) -> OpenAskBrief:
-    farmers = [
-        field
-        for field in open_ask.fields
-        if field.input_state is not InputState.NOT_NEEDED
-    ]
+def _brief(open_ask: StoredAsk) -> OpenAskBrief:
     ask = open_ask.ask
     return OpenAskBrief(
-        number=number,
+        ask_id=ask.id,
         category=ask.subject_category,
         scheme=_scheme_identity(ask.scheme),
         action=str(ask.action) if ask.action is not None else None,
-        given=tuple(label_for(f.name) for f in farmers if f.value is not None),
-        missing=tuple(label_for(f.name) for f in farmers if f.value is None),
-        asked=tuple(
-            label_for(f.name) for f in farmers if f.input_state is InputState.ASKED
+        fields=tuple(
+            OpenFieldBrief(
+                name=field.name,
+                label=label_for(field.name),
+                is_given=field.value is not None,
+                is_asked=field.input_state is InputState.ASKED,
+                choices=field.choices,
+            )
+            for field in open_ask.fields
+            if field.input_state is not InputState.NOT_NEEDED
         ),
     )
 
