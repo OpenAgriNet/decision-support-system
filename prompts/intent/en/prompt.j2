@@ -6,6 +6,9 @@
     interactions — the InteractionType values, comma-joined, from the code's enum
     history      — the recent ConversationMessage window (may be empty)
     schemes      — the scheme catalog's SchemeEntry rows (may be empty)
+    open_asks    — the session's open requests as OpenAskBrief (may be empty):
+                   each field's name, label, choices and whether it is given,
+                   never the farmer's values
 
   The model must still RETURN English tokens (category and interaction values,
   field names, transliterated place names) whatever language this file is in —
@@ -65,4 +68,19 @@ Conversation so far (oldest first):
 {%- for message in history %}
   {{ message.prompt_line }}
 {%- endfor %}
+{%- endif %}
+{%- if open_asks %}
+
+Open requests in this conversation, each waiting on the user:
+{%- for open_ask in open_asks %}
+  ask {{ open_ask.ask_id }}: {{ open_ask.category }} / {{ open_ask.scheme or 'no scheme' }} / {{ open_ask.action or 'no action' }}
+{%- for field in open_ask.fields %}
+    - {{ field.name }} ({{ field.label }}): {{ 'given' if field.is_given else 'missing' }}{% if field.is_asked %}, asked last{% endif %}{% if field.choices %}; one of {{ field.choices | join(', ') }}{% endif %}
+{%- endfor %}
+{%- endfor %}
+For each, return in open_ask_updates its ask_id and a status:
+- continues: the latest query answers it or is about it ('PMK1234', 'it is about the payment', 'my kisan complaint'). Do not list it again as a new ask.
+- waits: the latest query is about something else ('full form of PMFBY', 'will it rain?'). The request stays open.
+- dropped: the user gives it up ('forget the complaint', 'it is sorted now').
+For a request that continues, also return values: each field the latest query gives a value for, by its name exactly as listed, with the value as the user wrote it. For a field with choices, return one of the choices exactly as listed ('paisa nahi aaya' -> the payment choice). Leave out a field the query gives no value for. Never guess a value.
 {%- endif %}

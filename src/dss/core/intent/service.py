@@ -25,6 +25,7 @@ from dss.core.intent.models import (
     GuessedScheme,
     IntentClassification,
     InteractionType,
+    OpenAskBrief,
     Scheme,
     SchemeConfidence,
     SchemeEntry,
@@ -45,8 +46,10 @@ async def classify_intent(
     llm: LLMProvider,
     prompts: PromptProvider,
     schemes: Sequence[SchemeEntry] = (),
+    open_asks: Sequence[OpenAskBrief] = (),
 ) -> IntentClassification:
-    """Classify the raw query in the context of the turn's recent history."""
+    """Classify the raw query in the context of the turn's recent history and
+    the session's open requests."""
 
     classification = await llm.structured(
         system_prompt=prompts.get_prompt(
@@ -60,6 +63,7 @@ async def classify_intent(
                 "interactions": ", ".join(i.value for i in InteractionType),
                 "history": tuple(turn.history[-_HISTORY_WINDOW:]),
                 "schemes": tuple(schemes),
+                "open_asks": tuple(open_asks),
             },
         ),
         user_query=turn.input.text,

@@ -60,9 +60,8 @@ def test_an_exception_message_never_reaches_a_span(monkeypatch) -> None:
     exporter = _exporting(monkeypatch)
     secret = "phone=9876543210 query='tomato price near me'"
 
-    with pytest.raises(RuntimeError):
-        with open_span("dss.select"):
-            raise RuntimeError(f"select failed: 400 ({secret})")
+    with pytest.raises(RuntimeError), open_span("dss.select"):
+        raise RuntimeError(f"select failed: 400 ({secret})")
 
     (span,) = exporter.get_finished_spans()
     recorded = str(span.status.description) + str(
@@ -83,9 +82,8 @@ def test_a_cancelled_span_is_marked_failed(monkeypatch) -> None:
 
     exporter = _exporting(monkeypatch)
 
-    with pytest.raises(asyncio.CancelledError):
-        with open_span("dss.stage.composer"):
-            raise asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError), open_span("dss.stage.composer"):
+        raise asyncio.CancelledError
 
     (span,) = exporter.get_finished_spans()
     assert span.status.status_code is StatusCode.ERROR

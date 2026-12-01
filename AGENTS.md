@@ -96,16 +96,22 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   asked. For a text-only client, a form's fields become slots too, from the
   form's `ActionSchema` (fixed from the schema, provider from discovery,
   farmer from the farmer), asked a group at a time: what init does not need,
-  then what it needs, then the OTP. Settlement keeps no state yet: the reply
-  comes back in the history.
+  then what it needs, then the OTP (ADR-0028, proposed). The session keeps
+  the turn's asks, each with one id for the session. Intent is told the open
+  form journeys by id (fields, never values), returns whether the message
+  continues, leaves waiting or drops each, and the values it gives; code
+  swaps tags back, checks each value against its field's rules, and applies
+  what intent said without second-guessing it. Other asks
+  are read again from the history.
 - Session state: Redis (ADR-0022), through `redis` (redis-py). A `SessionStore`
   (orchestration) over a plain `KeyValueStore` port: `get`, `set` with a time
   to live, and redis-py's single-server lock (not Redlock), ownerless, with
   required `lease_seconds` and `acquire_timeout_seconds`. Every turn runs in a
-  session, one at a time per session (text turns write nothing yet),
-  keyed by `sender_id:session_id`, 180 seconds per entry. Optional: unset
+  session, one at a time per session; text turns keep their asks and form
+  field values (never the OTP's), keyed by `sender_id:session_id`, one hour
+  per entry. Optional: unset
   `DSS_REDIS_URL` means no store, and a turn's session lasts that turn.
-  It reverses "the DSS never owns session state" for form flows only. Its own Redis: password, TLS,
+  It reverses "the DSS never owns session state" for form flows. Its own Redis: password, TLS,
   no saving to disk. Tests run a real Redis with `testcontainers`, Ryuk off.
 - Speed benchmark: `benchmarks/` CLI, real models with the mock network; load mode
   runs the DSS in a 1 CPU / 1 GiB container (ADR-0013).

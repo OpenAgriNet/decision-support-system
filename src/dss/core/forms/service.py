@@ -41,6 +41,7 @@ from dss.core.forms.models import (
     PiiClass,
     UnknownForm,
     ValidSubmission,
+    to_form_field,
 )
 from dss.core.forms.registry import FormLookup, FormRegistry
 from dss.core.intent.models import Ask
@@ -373,6 +374,12 @@ _RULES: tuple[tuple[FieldErrorCode, Callable[[FieldRules, str], bool]], ...] = (
     (FieldErrorCode.MAX_LENGTH, _is_too_long),
     (FieldErrorCode.NOT_AN_OPTION, _is_not_an_option),
 )
+
+
+def breaks_its_rules(field: ActionField, value: str) -> bool:
+    """The form path's check, for one value given in text."""
+
+    return _first_broken_rule(to_form_field(field), value) is not None
 
 
 def _first_broken_rule(field: FieldDefinition, value: str | None) -> FieldError | None:

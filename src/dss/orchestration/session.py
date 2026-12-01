@@ -10,6 +10,7 @@ from typing import NewType, Protocol
 import anyio
 
 from dss.core.forms.models import FormRecords
+from dss.core.settlement.ask_state import StoredAsk
 from dss.core.shared.models import TurnContext
 from dss.core.shared.session_state import SessionState
 from dss.ports.key_value_store import KeyValueStore, LockAcquireTimeoutError
@@ -19,7 +20,9 @@ logger = logging.getLogger(__name__)
 SessionKey = NewType("SessionKey", str)
 
 # Our numbers; tune with the provider docs.
-_SESSION_TTL_SECONDS = 180
+# One hour: a farmer answering a form in text may leave to find an ID and
+# come back (#263, ADR-0022 amended).
+_SESSION_TTL_SECONDS = 3600
 # Longer than a form turn, so a slow turn does not lose its lock mid-way.
 _SESSION_LOCK_LEASE_SECONDS = 120
 # Past it the turn is told another message is still being handled.
@@ -56,6 +59,9 @@ class Session:
     def update_forms(self, forms: FormRecords) -> None:
         # Copied, not rebuilt: a feature writes its own section and no other.
         self._state = self._state.model_copy(update={"forms": forms})
+
+    def update_asks(self, asks: tuple[StoredAsk, ...]) -> None:
+        self._state = self._state.model_copy(update={"asks": asks})
 
     @property
     def changed(self) -> bool:

@@ -20,6 +20,9 @@ from dss.core.intent.models import (
     Intent,
     IntentClassification,
     InteractionType,
+    OpenAskStatus,
+    OpenAskUpdate,
+    ReadValue,
     PlaceSource,
     ResolvedPlace,
     Scheme,
@@ -38,6 +41,8 @@ from dss.core.policy.models import (
 from dss.core.provider_discovery.models import (
     DiscoveryResult,
 )
+from dss.core.redaction.visibility import Visibility
+from dss.core.settlement.ask_state import AskStatus, StoredAsk, StoredField
 from dss.core.settlement.models import (
     AskSettlement,
     AskSlot,
@@ -57,6 +62,7 @@ from dss.core.shared.models import (
 from dss.orchestration.settlement import SettleAsks, build_settle_asks
 from dss.orchestration.turn import run_turn
 from dss.ports.area_lookup import AreaMatch
+from dss.ports.prompts import PromptIdentifier
 from tests.support.asks import an_ask, numbered
 from tests.support.discovery import a_discovery, discovered
 from tests.support.fakes import FakeAreaLookup, FakePromptProvider
@@ -470,7 +476,141 @@ async def test_settlement_hears_what_discovery_found_and_if_forms_can_show() -> 
         settle_asks=settle,
     )
 
-    assert heard == [{"discovery": found, "accepts_forms": False}]
+    assert heard == [{"discovery": found, "accepts_forms": False, "values_by_ask": {}}]
+
+
+_OPEN_COMPLAINT = StoredAsk(
+    ask=an_ask(
+        id=4,
+        subject_categories=SubjectCategory.GRIEVANCE,
+        interaction_type=InteractionType.ACT,
+        action=ProviderAction.SUPPORT,
+        scheme=Scheme(code="PM-KISAN", name="PM Kisan Samman Nidhi"),
+    ),
+    fields=(StoredField(name="enrolmentId", value="PMK1"),),
+    status=AskStatus.OPEN,
+)
+
+
+async def test_a_reply_goes_on_with_the_sessions_open_ask() -> None:
+    """Intent says the reply continues ask 4: it is searched and settled with
+    the values it already has."""
+
+    discovery = _FakeDiscovery()
+    heard: list[dict[str, object]] = []
+
+    def settle(asks: Sequence[Ask], **context: object) -> tuple[AskSettlement, ...]:
+        heard.append(context)
+        return settles_every_ask(asks)
+
+    result = await run_turn(
+        _turn("PMK1234"),
+        intent_llm=_FakeIntentLLM(
+            IntentClassification(
+                open_ask_updates=(
+                    OpenAskUpdate(ask_id=4, status=OpenAskStatus.CONTINUES),
+                )
+            )
+        ),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=FakePromptProvider(),
+        policies=[],
+        discover_providers=discovery,
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settle,
+        session_asks=(_OPEN_COMPLAINT,),
+    )
+
+    (complaint,) = result.intent.asks
+    assert complaint.id == 4 and complaint.scheme == _OPEN_COMPLAINT.ask.scheme
+    assert discovery.asks_seen == [(complaint,)]
+    assert heard[0]["values_by_ask"] == {4: {"enrolmentId": "PMK1"}}
+
+
+async def test_an_open_ask_waits_while_the_farmer_asks_something_else() -> None:
+    discovery = _FakeDiscovery()
+
+    result = await run_turn(
+        _turn("will it rain?"),
+        intent_llm=_FakeIntentLLM(IntentClassification(asks=(_RAIN,))),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=FakePromptProvider(),
+        policies=[],
+        discover_providers=discovery,
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settles_every_ask,
+        session_asks=(_OPEN_COMPLAINT,),
+    )
+
+    (rain,) = result.intent.asks
+    assert discovery.asks_seen == [(rain,)]
+    assert result.open_asks == (_OPEN_COMPLAINT,)
+
+
+async def test_a_value_intent_reads_reaches_settlement_as_the_real_value() -> None:
+    """Intent read "«pm_kisan_id_1»" from the redacted reply; settlement gets
+    the farmer's real ID, to check and keep."""
+
+    reply = IntentClassification(
+        open_ask_updates=(
+            OpenAskUpdate(
+                ask_id=4,
+                status=OpenAskStatus.CONTINUES,
+                values=(ReadValue(field="enrolmentId", value="«pm_kisan_id_1»"),),
+            ),
+        )
+    )
+    heard: list[dict[str, object]] = []
+
+    def settle(asks: Sequence[Ask], **context: object) -> tuple[AskSettlement, ...]:
+        heard.append(context)
+        return settles_every_ask(asks)
+
+    await run_turn(
+        _turn("my id is «pm_kisan_id_1»"),
+        intent_llm=_FakeIntentLLM(reply),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=FakePromptProvider(),
+        policies=[],
+        discover_providers=_FakeDiscovery(),
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settle,
+        session_asks=(_OPEN_COMPLAINT,),
+        visibility=Visibility(values={"«pm_kisan_id_1»": "UP123456789"}),
+    )
+
+    assert heard[0]["values_by_ask"] == {4: {"enrolmentId": "UP123456789"}}
+
+
+async def test_intent_is_told_the_open_asks_and_a_dropped_one_is_closed() -> None:
+    """ "Forget the complaint": intent reads it as dropped. Nothing is asked."""
+
+    prompts = FakePromptProvider()
+    dropped = IntentClassification(
+        open_ask_updates=(OpenAskUpdate(ask_id=4, status=OpenAskStatus.DROPPED),)
+    )
+
+    result = await run_turn(
+        _turn("forget the complaint"),
+        intent_llm=_FakeIntentLLM(dropped),
+        moderation_llm=_FakeModerationLLM(),
+        prompts=prompts,
+        policies=[],
+        discover_providers=_FakeDiscovery(),
+        area_lookup=FakeAreaLookup(),
+        settle_asks=settles_every_ask,
+        session_asks=(_OPEN_COMPLAINT,),
+    )
+
+    [intent_values] = [
+        values
+        for identifier, _, values in prompts.calls
+        if identifier is PromptIdentifier.INTENT
+    ]
+    assert [brief.scheme for brief in intent_values["open_asks"]] == ["PM-KISAN"]
+    assert result.intent.asks == () and result.open_asks == ()
+    (closed,) = result.dropped_asks
+    assert closed.status is AskStatus.DROPPED
 
 
 async def test_only_the_settled_asks_discovery_goes_on() -> None:
@@ -543,7 +683,11 @@ async def test_moderation_reject_blanks_the_settlements() -> None:
     assert result.settlements == ()
 
 
-_ON_A_FORMS_CLIENT = {"discovery": a_discovery(), "accepts_forms": True}
+_ON_A_FORMS_CLIENT = {
+    "discovery": a_discovery(),
+    "accepts_forms": True,
+    "values_by_ask": {},
+}
 
 
 class _FakeIndex:
@@ -569,11 +713,13 @@ def test_settle_reads_the_index_each_turn() -> None:
         interaction_type=InteractionType.OBSERVE,
     )
 
-    assert settle((rain,), **_ON_A_FORMS_CLIENT) == (AskSettlement(rain, _SETTLED),)
+    [before] = settle((rain,), **_ON_A_FORMS_CLIENT)
+    assert before.settlement == _SETTLED
 
     index._place_bound_types = frozenset({weather_pack})
 
-    assert settle((rain,), **_ON_A_FORMS_CLIENT) == (AskSettlement(rain, _NEEDS_PLACE),)
+    [after] = settle((rain,), **_ON_A_FORMS_CLIENT)
+    assert after.settlement == _NEEDS_PLACE
 
 
 def _grievance_form(scheme: str, action: str) -> ActionSchema:
@@ -622,8 +768,12 @@ def test_a_forms_fields_are_slots_only_for_a_client_that_cannot_show_it() -> Non
     )
     discovery = a_discovery(discovered(complaint, capabilities=(CAPABILITY,)))
 
-    [on_text] = settle((complaint,), discovery=discovery, accepts_forms=False)
-    [on_forms] = settle((complaint,), discovery=discovery, accepts_forms=True)
+    [on_text] = settle(
+        (complaint,), discovery=discovery, accepts_forms=False, values_by_ask={}
+    )
+    [on_forms] = settle(
+        (complaint,), discovery=discovery, accepts_forms=True, values_by_ask={}
+    )
 
     assert [slot.name for slot in on_text.settlement.open_slots] == [
         "grievance.category.code",

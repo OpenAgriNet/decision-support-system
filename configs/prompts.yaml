@@ -35,6 +35,7 @@ intent:
     - interactions
     - history
     - schemes
+    - open_asks
   language_prompts:
     en:
       system_prompt: prompts/intent/en/prompt.j2

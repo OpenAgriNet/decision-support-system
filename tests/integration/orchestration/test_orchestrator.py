@@ -32,6 +32,8 @@ from dss.core.intent.models import (
     ClassifiedAsk,
     IntentClassification,
     InteractionType,
+    OpenAskStatus,
+    OpenAskUpdate,
     SubjectCategory,
 )
 from dss.core.moderation.models import Outcome
@@ -44,8 +46,11 @@ from dss.core.policy.models import (
     PolicyExample,
 )
 from dss.core.provider_discovery.models import DiscoveryResult
+from dss.core.settlement.ask_state import AskStatus, InputState, StoredAsk
+from dss.core.settlement.field_slots import build_field_slots
 from dss.core.settlement.models import (
     Ambiguous,
+    AskSettlement,
     AskSlot,
     CannotServe,
     Frame,
@@ -98,6 +103,7 @@ from tests.support.fakes import (
     FakePromptProvider,
     FakeSchemeCatalog,
 )
+from tests.support.grievance_pack import PMKISAN_SUPPORT, find_action_schema
 from tests.support.key_value import (
     FailingReadStore,
     FailingReleaseStore,
@@ -1158,3 +1164,173 @@ async def test_the_pick_list_follows_the_question() -> None:
     assert question.text == "Which Pune do you mean?"
     assert isinstance(choices, TextBlock)
     assert choices.text == "1. Pune, Maharashtra\n2. Pune, Telangana"
+
+
+_KISAN_FIELDS = build_field_slots(
+    find_action_schema(PMKISAN_SUPPORT), provider=build_capability(provider_id="desk")
+)
+
+
+def _asks_kisan_fields(asks, **_):
+    """Settles the one ask on PM-KISAN's form, asking its first group."""
+
+    group = tuple(
+        slot
+        for slot in _KISAN_FIELDS
+        if slot.name in {"grievance.category.code", "grievance.description"}
+    )
+    (ask,) = asks
+    return (AskSettlement(ask, NeedsClarification(group), Frame(_KISAN_FIELDS)),)
+
+
+async def test_a_text_turn_keeps_its_asks_in_the_session() -> None:
+    store = FakeKeyValueStore()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("What went wrong, and what happened?"),
+        settle_asks=_asks_kisan_fields,
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    (kept,) = _saved_state(store).asks
+    assert kept.status is AskStatus.OPEN
+    fields = {field.name: field for field in kept.fields}
+    assert fields["grievance.description"].input_state is InputState.ASKED
+    assert fields["enrolmentId"].input_state is InputState.PENDING
+    assert fields["provider.id"].value == "desk"
+
+
+async def test_a_session_lives_one_hour() -> None:
+    """Long enough for a farmer to find an enrolment ID and come back."""
+
+    store = FakeKeyValueStore()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("What went wrong, and what happened?"),
+        settle_asks=_asks_kisan_fields,
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    assert store.ttl_seconds_by_key["c1:s1"] == 3600
+
+
+async def test_a_turn_picks_up_the_sessions_open_asks() -> None:
+    """Intent says the message continues the open complaint: it is asked
+    again."""
+
+    store = FakeKeyValueStore()
+    complaint = an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE)
+    store.values["c1:s1"] = SessionState(
+        asks=(StoredAsk(ask=complaint, status=AskStatus.OPEN),)
+    ).model_dump_json()
+    settled: list[tuple] = []
+
+    def settle(asks, **context):
+        settled.append(tuple(asks))
+        return _asks_kisan_fields(asks)
+
+    orch, _ = _build(
+        intent=IntentClassification(
+            open_ask_updates=(OpenAskUpdate(ask_id=0, status=OpenAskStatus.CONTINUES),)
+        ),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("What went wrong, and what happened?"),
+        settle_asks=settle,
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    assert [ask.subject_category for ask in settled[0]] == ["Grievance"]
+
+
+async def test_an_open_journey_waits_in_the_session_through_another_question() -> None:
+    store = FakeKeyValueStore()
+    complaint = StoredAsk(
+        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE),
+        status=AskStatus.OPEN,
+    )
+    store.values["c1:s1"] = SessionState(asks=(complaint,)).model_dump_json()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("Wheat is 2,275 Rs [1]."),
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    kept = _saved_state(store).asks
+    assert complaint in kept
+    assert [ask.ask.subject_category for ask in kept] == ["Market", "Grievance"]
+
+
+async def test_a_dropped_journey_is_kept_closed_in_the_session() -> None:
+    store = FakeKeyValueStore()
+    complaint = StoredAsk(
+        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE),
+        status=AskStatus.OPEN,
+    )
+    store.values["c1:s1"] = SessionState(asks=(complaint,)).model_dump_json()
+    orch, _ = _build(
+        intent=IntentClassification(
+            open_ask_updates=(OpenAskUpdate(ask_id=0, status=OpenAskStatus.DROPPED),)
+        ),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("unused"),
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    (kept,) = _saved_state(store).asks
+    assert kept.status is AskStatus.DROPPED
+
+
+async def test_an_ask_closed_on_an_earlier_turn_stays_in_the_session() -> None:
+    store = FakeKeyValueStore()
+    closed = StoredAsk(
+        ask=an_ask(id=0, subject_categories=SubjectCategory.GRIEVANCE),
+        status=AskStatus.DROPPED,
+    )
+    store.values["c1:s1"] = SessionState(asks=(closed,)).model_dump_json()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("Wheat is 2,275 Rs [1]."),
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    assert closed in _saved_state(store).asks
+
+
+async def test_a_refused_turn_keeps_no_asks() -> None:
+    store = FakeKeyValueStore()
+    orch, _ = _build(
+        intent=_one_ask(),
+        discovery=_served_discovery(),
+        plan=_FakePlan(_ANSWERED_EVIDENCE),
+        compose=_FakeCompose("unused"),
+        violated="delete-command",
+        policies=(DELETE_COMMAND,),
+        settle_asks=_asks_kisan_fields,
+        sessions=SessionStore(store),
+    )
+
+    await _collect(orch)
+
+    assert store.set_calls == []

@@ -273,15 +273,70 @@ class ClassifiedAsk(BaseModel):
 
 
 # The raw model output. resolve_places turns it into an Intent, below.
+class OpenAskStatus(StrEnum):
+    CONTINUES = "continues"
+    WAITS = "waits"
+    DROPPED = "dropped"
+
+
+class ReadValue(BaseModel):
+    """A value the latest query gives for one field of an open request."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    field: str = Field(description="The field's name exactly as listed.")
+    value: str = Field(
+        description="As the user wrote it; for a field with choices, one choice "
+        "exactly as listed."
+    )
+
+
+class OpenAskUpdate(BaseModel):
+    """What the latest query means for one open request, named by its ask_id."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ask_id: int
+    status: OpenAskStatus
+    # Only for a request that continues. Never a guess.
+    values: tuple[ReadValue, ...] = ()
+
+
 class IntentClassification(BaseModel):
     """Every ask in the user's query, each with the place the user named for
-    it, and how sure you are.
+    it, and how sure you are. One update per open request listed, if any.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     asks: tuple[ClassifiedAsk, ...] = ()
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    open_ask_updates: tuple[OpenAskUpdate, ...] = ()
+
+
+class OpenFieldBrief(BaseModel):
+    """One field of an open request: whether we have it, never its value."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    label: str
+    is_given: bool
+    is_asked: bool
+    choices: tuple[str, ...] = ()
+
+
+class OpenAskBrief(BaseModel):
+    """An open request as intent is told of it. No value the farmer gave ever
+    reaches the model."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ask_id: int
+    category: str
+    scheme: str | None
+    action: str | None
+    fields: tuple[OpenFieldBrief, ...]
 
 
 class Intent(BaseModel):

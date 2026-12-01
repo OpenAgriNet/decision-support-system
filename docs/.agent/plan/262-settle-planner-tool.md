@@ -1,6 +1,6 @@
 # #262: settle each ask after discovery
 
-Part of epic #261 (ask state).
+Part of epic #261 (ask state). Merged as #192. Step 4 (speed check) not run yet.
 
 ## Problem
 
@@ -18,8 +18,8 @@ stage first, and it should run after discovery.
 intent → place lookup → **discover (every ask)** → **settle**
 
 - **Settle runs after discovery**, still in `turn.py`, beside moderation.
-  Its step lives in `orchestration/settlement.py`. It is not in the planner;
-  the planner `settle` tool comes in #263.
+  Its step lives in `orchestration/settlement.py`. It is not in the planner.
+  #263 dropped the planner `settle` tool idea: intent reads the values.
 - **Discovery stays in `turn.py`.** It now searches every ask, not only the
   settled ones.
 - **The planner agent still sees only settled asks.** `run_turn` narrows

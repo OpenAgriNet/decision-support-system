@@ -13,6 +13,7 @@ from dss.core.intent.models import (
     GuessedScheme,
     IntentClassification,
     InteractionType,
+    OpenAskBrief,
     Scheme,
     SchemeConfidence,
     SchemeEntry,
@@ -130,6 +131,25 @@ async def test_the_prompt_is_asked_for_in_the_turns_target_language() -> None:
     [(identifier, lang, kwargs)] = prompts.calls
     assert identifier is PromptIdentifier.INTENT
     assert lang == LanguageTag("hi")
+
+
+async def test_the_sessions_open_asks_reach_the_prompt() -> None:
+    """So intent can say whether the message goes on with one."""
+
+    prompts = FakePromptProvider()
+    brief = OpenAskBrief(
+        ask_id=4, category="Grievance", scheme="PM-KISAN", action="support", fields=()
+    )
+
+    await classify_intent(
+        _turn("PMK1234"),
+        _FakeLLM(IntentClassification()),
+        prompts,
+        open_asks=(brief,),
+    )
+
+    [(_, _, values)] = prompts.calls
+    assert values["open_asks"] == (brief,)
 
 
 async def test_the_taxonomy_is_supplied_to_the_template() -> None:

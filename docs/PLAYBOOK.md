@@ -896,8 +896,9 @@ at their own file.
 
 Some forms take more than one turn: PM-KISAN sends an OTP, and the farmer's
 next form answers it. The DSS keeps what it needs between those turns in
-Redis, for 180 seconds per session. Every turn runs in its session, one at a
-time; only form turns write to it for now.
+Redis, for one hour per session. Every turn runs in its session, one at a
+time. Form turns keep their forms there; text turns keep their asks and each
+form field's value (never the OTP's).
 
 | Setting | Default | What it does |
 |---|---|---|

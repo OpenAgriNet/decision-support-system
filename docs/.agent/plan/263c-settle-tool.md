@@ -1,6 +1,11 @@
 # #263 C: `settle` as a planner tool
 
-Part of #263. Stacks on B. Index: `263-text-journey.md`.
+Part of #263. Index: `263-text-journey.md`.
+
+> **Replaced, not built.** B does this job instead: intent, which already
+> reads every message, is told the open journeys and returns the values;
+> code checks them. No planner tool, no extra model call. Kept as the record
+> of the option not taken. See `263b-ask-state.md` and ADR-0028.
 
 ## Problem
 

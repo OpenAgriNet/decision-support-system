@@ -33,8 +33,9 @@ def test_a_stage_renders_as_its_own_name():
 def test_only_the_four_agent_stages_are_model_backed():
     # Location, settlement and discovery run no model, so `dss.stage.duration`
     # carries no `model` label for them.
-    assert MODEL_BACKED_STAGES == frozenset(
-        {Stage.INTENT, Stage.MODERATION, Stage.PLANNER, Stage.COMPOSER}
+    assert (
+        frozenset({Stage.INTENT, Stage.MODERATION, Stage.PLANNER, Stage.COMPOSER})
+        == MODEL_BACKED_STAGES
     )
 
 

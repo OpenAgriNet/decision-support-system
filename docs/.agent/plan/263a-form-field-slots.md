@@ -1,6 +1,6 @@
 # #263 A: form fields become slots
 
-Part of #263. Stacks on #192. Index: `263-text-journey.md`.
+Part of #263. PR #193, on main (#192 is merged). Index: `263-text-journey.md`.
 
 ## Problem
 
@@ -26,7 +26,7 @@ rules out.
 |---|---|---|---|
 | FIXED | `scheme.code` | `Resolved` (the schema's `const`) | Code, when the frame is built |
 | PROVIDER | `provider.id`, `provider.descriptor.name` | `Resolved` from the discovered provider; none found → cannot serve | Code, from discovery (runs before settlement since #192) |
-| FARMER | `grievance.category.code`, `grievance.description`, `enrolmentId` | `Missing`, unless the first message already gives it | Planner's `settle` tool (C): code first, then LLM |
+| FARMER | `grievance.category.code`, `grievance.description`, `enrolmentId` | `Missing`, unless a value from an earlier turn passes its rules | Intent reads the reply (B); code checks the rules |
 | INIT | `challenge.response.value` (the OTP) | Not needed until init has run | Code (digits). Never stored (B) |
 
 - The slot keeps the field's rules (pattern, length, options), so the text
@@ -48,13 +48,11 @@ it; they do not choose it.
 
 A scheme with no init (PMFBY) has only group 1.
 
-**First turn:** the planner fills every slot it can from the first message
-(FIXED, PROVIDER, and any farmer value already given), so the farmer is only
-asked for what is still open, in the order above.
+**First turn:** FIXED and PROVIDER slots are filled by code. Farmer values
+in the first message are not read; the farmer is asked for them.
 
-Each slot records whether it was asked (`user_input_state`: pending, asked,
-NA). The slots asked this turn are marked `asked`; B keeps that in Redis so
-the next turn knows what the reply answers.
+B keeps, per field, whether it was asked (`input_state`: pending, asked,
+not_needed), so the next turn knows what the reply answers.
 
 ## Clients
 
@@ -73,7 +71,7 @@ Each step: test first, then code, full suite green, review, one commit.
 3. **PROVIDER slots from discovery** (tier 1 + tier 3 wiring). Resolved from
    the ask's discovered provider; none found → cannot serve.
 4. **The asking order** (tier 1). A pure function: given the slots and the
-   scheme's init schema, the next group to ask. Marks it `asked`.
+   scheme's init schema, the next group to ask.
 5. **Text-only flag** (tier 2, HTTP mapping). `message.attributes.response.acceptsForms`,
    default `true` (today's behaviour). `false` → field slots are built and
    asked in text.
@@ -83,5 +81,5 @@ Each step: test first, then code, full suite green, review, one commit.
 
 ## Not in A
 
-Keeping slots between turns (B). Reading a reply into a slot (C). Running
+Keeping slots between turns and reading a reply into a slot (B). Running
 init and filing (D).

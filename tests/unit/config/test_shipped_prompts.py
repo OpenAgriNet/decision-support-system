@@ -29,6 +29,8 @@ from dss.core.forms.models import FormContext, FormReference
 from dss.core.intent.models import (
     ClassifiedAsk,
     InteractionType,
+    OpenAskBrief,
+    OpenFieldBrief,
     Scheme,
     SchemeEntry,
     SubjectCategory,
@@ -55,6 +57,7 @@ def _intent_prompt(
     schemes: tuple[SchemeEntry, ...] = (),
     *,
     lang: str = "en",
+    open_asks: tuple[OpenAskBrief, ...] = (),
 ) -> str:
     return _service().get_prompt(
         PromptIdentifier.INTENT,
@@ -64,6 +67,7 @@ def _intent_prompt(
             "interactions": ", ".join(i.value for i in InteractionType),
             "history": history,
             "schemes": schemes,
+            "open_asks": open_asks,
         },
     )
 
@@ -149,6 +153,7 @@ def _history_placeholders(identifier: PromptIdentifier) -> dict:
             "categories": ", ".join(c.value for c in SubjectCategory),
             "interactions": ", ".join(i.value for i in InteractionType),
             "schemes": (),
+            "open_asks": (),
         }
     return {"policies": ()}
 
@@ -214,6 +219,53 @@ def test_intent_prompt_renders_the_history() -> None:
     assert "Conversation so far (oldest first):" in prompt
     assert "  user: What is the wheat price?" in prompt
     assert "  assistant: Wheat is ₹2,275 per quintal." in prompt
+
+
+_OPEN_COMPLAINT = OpenAskBrief(
+    ask_id=4,
+    category="Grievance",
+    scheme="PM-KISAN",
+    action="support",
+    fields=(
+        OpenFieldBrief(
+            name="enrolmentId", label="Enrolment id", is_given=False, is_asked=True
+        ),
+        OpenFieldBrief(
+            name="grievance.category.code",
+            label="Grievance category code",
+            is_given=True,
+            is_asked=False,
+            choices=("G001", "G002"),
+        ),
+    ),
+)
+
+
+def test_intent_prompt_lists_each_open_ask_and_its_fields() -> None:
+    """By id, so intent can name it back, and each field by name, so a value
+    comes back for the right one."""
+
+    prompt = _intent_prompt(open_asks=(_OPEN_COMPLAINT,))
+
+    assert "ask 4: Grievance / PM-KISAN / support" in prompt
+    assert "- enrolmentId (Enrolment id): missing, asked last" in prompt
+    assert (
+        "- grievance.category.code (Grievance category code): given; "
+        "one of G001, G002" in prompt
+    )
+    for word in ("continues", "waits", "dropped", "open_ask_updates", "values"):
+        assert word in prompt
+
+
+def test_intent_prompt_without_open_asks_has_no_open_section() -> None:
+    assert "Open requests" not in _intent_prompt()
+
+
+@pytest.mark.parametrize("lang", ["en", "hi"])
+def test_every_intent_prompt_lists_the_open_asks(lang: str) -> None:
+    assert "ask 4: Grievance / PM-KISAN / support" in _intent_prompt(
+        open_asks=(_OPEN_COMPLAINT,), lang=lang
+    )
 
 
 def test_intent_prompt_asks_for_the_place_name_in_english() -> None:
