@@ -309,6 +309,20 @@ only.
 check or a filing ends there, before the OTP, with "We could not reach the
 provider to start this."
 
+To make Resend OTP fail, put one of these in the PM-KISAN enrolment id, like
+`KISANRESEND500`. The first `/init` is answered, so the OTP form arrives. Every
+`/init` after it for that id, which is each press of Resend, gets the failure.
+
+| Type | Each resend gets |
+|---|---|
+| `RESEND404` | the `FAIL-404` reply |
+| `RESEND500` | the `FAIL-500` reply |
+| `RESEND429` | the `FAIL-429` reply |
+| `RESEND403` | the `FAIL-403` reply |
+| `RESENDTIMEOUT` | waits 10 s, longer than the DSS waits |
+
+A resend never uses the composer, so each ends with fixed text only.
+
 A status check cannot carry one: its fields take only digits, or letters and
 digits. Send a ticket this mock never filed instead; it is refused as not
 found.

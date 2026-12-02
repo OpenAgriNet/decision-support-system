@@ -89,6 +89,16 @@ _FORCED_REPLIES: Mapping[str, _ForcedReply] = {
 _SLOW = "SLOW"
 # Past the DSS's 5 s `select_timeout_seconds`, so the call times out.
 _SLOW_SECONDS = 10
+# A resend sends `/init` only the enrolment id, which takes letters and digits
+# alone. These fail every `/init` for that id after the first, so the OTP form
+# still arrives. Not "RESENDSLOW": `SLOW` would slow the first `/init` too.
+_RESEND_FAILURES: Mapping[str, str] = {
+    "RESEND404": "FAIL-404",
+    "RESEND500": "FAIL-500",
+    "RESEND429": "FAIL-429",
+    "RESEND403": "FAIL-403",
+}
+_RESEND_TIMEOUT = "RESENDTIMEOUT"
 
 # Which recorded catalog answers which capability. A `@type` with no entry is
 # a provider nobody serves — an empty catalog, which is what the real network
@@ -189,13 +199,22 @@ def _add_grievance_routes(app: FastAPI) -> None:
     # Each filing gets its own ticket, so two filings in one session read apart.
     ticket_numbers = count(1)
     cases: dict[str, dict[str, Any]] = {}
+    challenged_enrolments: set[str] = set()
 
     @app.post("/init", response_model=None)
     async def init(request: Request) -> dict[str, Any] | Response:
         body = await request.json()
-        if forced := await _wait_then_force_reply(_commitment_attributes(body)):
+        attributes = _commitment_attributes(body)
+        if forced := await _wait_then_force_reply(attributes):
             return forced
-        return _issue_challenge(body)
+        enrolment_id = attributes.get("enrolmentId")
+        if enrolment_id in challenged_enrolments and (
+            forced := await _wait_then_force_resend_reply(attributes)
+        ):
+            return forced
+        reply = _issue_challenge(body)
+        challenged_enrolments.add(enrolment_id)
+        return reply
 
     @app.post("/support", response_model=None)
     async def support(request: Request) -> dict[str, Any] | Response:
@@ -230,6 +249,23 @@ async def _wait_then_force_reply(attributes: dict[str, Any]) -> Response | None:
         None,
     )
     return None if forced is None else _as_response(forced)
+
+
+async def _wait_then_force_resend_reply(
+    attributes: dict[str, Any],
+) -> Response | None:
+    values = _string_values(attributes)
+    if _any_contains(values, _RESEND_TIMEOUT):
+        await asyncio.sleep(_SLOW_SECONDS)
+    trigger = next(
+        (
+            fail_trigger
+            for resend_trigger, fail_trigger in _RESEND_FAILURES.items()
+            if _any_contains(values, resend_trigger)
+        ),
+        None,
+    )
+    return None if trigger is None else _as_response(_FORCED_REPLIES[trigger])
 
 
 def _any_contains(values: list[str], trigger: str) -> bool:

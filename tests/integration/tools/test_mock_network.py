@@ -857,6 +857,44 @@ async def test_a_trigger_value_forces_its_reply(
     assert response.headers.get("Retry-After") == retry_after
 
 
+async def _post_init_twice(
+    pack_dir: Path, enrolment_id: str
+) -> tuple[httpx.Response, httpx.Response]:
+    attributes = {
+        "@type": "openagrinet:Grievance",
+        "scheme": _PM_KISAN_SCHEME,
+        "enrolmentId": enrolment_id,
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=build_mock_app(pack_dir=pack_dir)),
+        base_url="http://mock.test",
+    ) as client:
+        first = await client.post("/init", json=_init_body(attributes))
+        again = await client.post("/init", json=_init_body(attributes))
+    return first, again
+
+
+@pytest.mark.parametrize(
+    ("trigger", "status"),
+    [("RESEND404", 404), ("RESEND500", 500), ("RESEND429", 429), ("RESEND403", 403)],
+)
+async def test_a_resend_trigger_fails_every_init_after_the_first(
+    pack_dir: Path, trigger: str, status: int
+) -> None:
+    first, again = await _post_init_twice(pack_dir, f"KISAN{trigger}")
+
+    assert first.status_code == 200
+    assert again.status_code == status
+
+
+async def test_an_enrolment_with_no_trigger_gets_an_otp_on_every_init(
+    pack_dir: Path,
+) -> None:
+    first, again = await _post_init_twice(pack_dir, _ENROLMENT_ID)
+
+    assert (first.status_code, again.status_code) == (200, 200)
+
+
 async def test_the_404_trigger_reaches_the_dss_as_a_refusal_with_its_body(
     pack_dir: Path,
 ) -> None:
