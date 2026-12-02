@@ -406,6 +406,19 @@
   (a form was offered, not yet sent back) and `FAILED` (sent back with
   errors). Neither is written today: the DSS keeps no record of an offered
   form, nor of a submission that failed its checks.
+- **An ADR for reading provider failures at the invocation adapter.** The
+  adapter reads a failed call by its kind, not its status code, and reads no
+  Beckn error codes. The ADR is still to be written. See
+  [PR #187](https://github.com/OpenAgriNet/decision-support-system/pull/187).
+- **The cut to 300 characters can split a mask tag.** A provider's reason is
+  masked, then cut (`_reason_to_pass_on` in `adapters/invocation/client.py`).
+  When the cut lands inside a tag, a stump such as `«phon` is left. It is not a
+  whole tag, so it is never swapped back, and the farmer may see it. No value
+  leaks. Fix: after the cut, drop a tag that was never closed.
+- **The cut keeps the first 300 characters.** A long JSON reply that puts its
+  `context` first would keep that and lose the error message. No known
+  provider does this; the one prod sample is about 140 characters. If one
+  does, take `message.error.message` from a JSON reply and cut that.
 
 ## Stubs pending real implementations
 

@@ -32,7 +32,7 @@
 - When a provider says why a form failed, the farmer first hears that reason
   in a sentence or two, then the usual text. A wrong OTP on a status check
   still ends the check, but the farmer hears why. If writing the reason
-  fails, the usual text is shown alone (#207)
+  fails, what was already written stays and the usual text follows (#207)
 - Only a provider's plain-text or JSON reply counts as its reason, cut to 300
   characters. An HTML page is not a reason. A refusal of our credentials
   carries no reason, so its reply reaches neither the farmer nor a trace (#207)

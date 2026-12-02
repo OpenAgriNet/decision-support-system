@@ -72,25 +72,8 @@ class _SupportReply(_WireModel):
 def read_select_answers(
     body: object, *, provider_id: str, provider_name: str
 ) -> list[DiscoveredAnswer]:
-    """The provider may assign its own resource id in the response — distinct
-    from the discovered id we named in the request. A search resource answers
-    with one id per result found, not the id that was selected.
-
-    Every resource goes into ``attributes["resources"]``, even when there is
-    only one, so the model always reads the same shape. A forecast sends one
-    resource per day, and the model needs all of them.
-
-    Resources are grouped by the document they came from, one answer per
-    document. A forecast's five days share a source and stay one answer. A
-    knowledge search returning passages from two documents becomes two, because
-    a single answer carries a single source: lumping them together made every
-    passage inherit the first one's, and half the advice was then cited to a
-    document it never came from.
-
-    Resources from every commitment are read, and a response committing to
-    nothing yields no answers — an empty 200 is a real answer shape, not a body
-    we failed to parse.
-    """
+    """A resource's id may be the provider's own, not the one selected. Every
+    resource goes in ``attributes["resources"]``, even when there is one."""
 
     reply = _SelectReply.model_validate(body)
     grouped: dict[SourceReference | None, list[_Resource]] = {}
