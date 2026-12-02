@@ -74,14 +74,11 @@ def _nack(code: str, message: str) -> dict[str, Any]:
     return {"message": {"status": "NACK", "error": {"code": code, "message": message}}}
 
 
-# The 404 body is the one the PMFBY provider sends in production.
+# The 404 body has the shape the PMFBY provider sends in production.
 _FORCED_REPLIES: Mapping[str, _ForcedReply] = {
     "FAIL-404": _ForcedReply(
         404,
-        _nack(
-            "BIZ_GENERIC_ERROR",
-            "No PMFBY application was found for this application number.",
-        ),
+        _nack("BIZ_GENERIC_ERROR", "No record was found for these details."),
     ),
     "FAIL-500": _ForcedReply(
         500, _nack("INTERNAL_ERROR", "The provider's system failed.")

@@ -802,7 +802,7 @@ _PROVIDER_NOT_FOUND = {
         "status": "NACK",
         "error": {
             "code": "BIZ_GENERIC_ERROR",
-            "message": "No PMFBY application was found for this application number.",
+            "message": "No record was found for these details.",
         },
     }
 }
@@ -870,4 +870,4 @@ async def test_the_404_trigger_reaches_the_dss_as_a_refusal_with_its_body(
         )
 
     assert failed.value.kind is ProviderFailureKind.REFUSED
-    assert "No PMFBY application was found" in (failed.value.reason or "")
+    assert "No record was found" in (failed.value.reason or "")

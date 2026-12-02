@@ -298,7 +298,7 @@ only.
 
 | Type | The mock answers |
 |---|---|
-| `FAIL-404` | 404, the PMFBY provider's own "No PMFBY application was found" reply |
+| `FAIL-404` | 404, with the reason "No record was found for these details." |
 | `FAIL-500` | 500, "The provider's system failed." |
 | `FAIL-429` | 429 with `Retry-After: 30`, no body |
 | `FAIL-403` | 403, `{"message":"forbidden"}` |
