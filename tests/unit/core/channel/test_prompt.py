@@ -240,26 +240,6 @@ def test_a_refusal_leads_with_turned_down() -> None:
     )
 
 
-def test_a_refusal_of_our_credentials_never_shows_its_body() -> None:
-    evidence = build_evidence(
-        asks=(an_ask(),),
-        results=(),
-        failures=(
-            Failure(
-                ask_id=AskId(0),
-                capability="openagrinet:WeatherObservation",
-                reason="invalid api key k-123",
-                kind=ProviderFailureKind.UNAUTHORISED,
-            ),
-        ),
-    )
-
-    rendered = render_evidence(evidence)
-
-    assert "unauthorised" in rendered
-    assert "k-123" not in rendered
-
-
 def test_an_ask_awaiting_a_form_is_rendered_as_such() -> None:
     """Neither a result nor a gap: the composer must point at the form, not
     apologise for it."""

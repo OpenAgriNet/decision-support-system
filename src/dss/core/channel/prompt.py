@@ -211,8 +211,7 @@ def _render_failures(ask_evidence: AskEvidence) -> list[str]:
         case Attempted(failures=failures):
             label = _place_label(ask_evidence.ask)
             return [
-                f"{_failure_lead(failure)}{label}: "
-                f"{farmer_safe_reason(failure) or failure.kind}"
+                f"{_failure_lead(failure)}{label}: {failure.reason or failure.kind}"
                 for failure in failures
             ]
     return []
@@ -311,14 +310,6 @@ _UNREACHED_LEAD = "Could not reach a provider for {capability}"
 _FAILURE_LEADS: Mapping[ProviderFailureKind, str] = {
     ProviderFailureKind.REFUSED: "The provider turned this down for {capability}",
 }
-
-
-# A refusal of our credentials is an internal error; its body is never shown
-# to the farmer.
-def farmer_safe_reason(failure: Failure) -> str | None:
-    if failure.kind is ProviderFailureKind.UNAUTHORISED:
-        return None
-    return failure.reason
 
 
 def _failure_lead(failure: Failure) -> str:

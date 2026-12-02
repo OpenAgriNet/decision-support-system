@@ -13,7 +13,6 @@ from dss.adapters.observability.tracing import (
 )
 from dss.core.channel.localize import LocalizeText
 from dss.core.channel.models import ClarificationText, ComposedAnswer
-from dss.core.channel.prompt import farmer_safe_reason
 from dss.core.forms.challenge import InitReplyWithoutChallenge
 from dss.core.forms.init_flow import (
     FlowDecision,
@@ -381,7 +380,7 @@ class FormPath:
         redaction: _Redacted,
         form_turn: _FormTurn,
     ) -> _Reply:
-        if farmer_safe_reason(failure) is None:
+        if failure.reason is None:
             return await self._finish_turn(ending, form_turn)
         evidence = assemble_evidence((), asks=(ask,), failures=(failure,))
         return self._stream_answer(evidence, redaction, form_turn, ending=ending)

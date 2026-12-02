@@ -240,6 +240,35 @@ async def test_the_reason_is_masked() -> None:
     assert failed.value.reason == "No case for applicantMobile «phone_1»"
 
 
+@pytest.mark.parametrize("status_code", [401, 403])
+async def test_a_refusal_of_our_credentials_has_no_reason(status_code: int) -> None:
+    def refuse_key(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, text="invalid api key k-123")
+
+    with pytest.raises(ProviderCallFailedError) as failed:
+        await _invocation(refuse_key).support(PROVIDER, ATTRIBUTES, "txn-1")
+
+    assert failed.value.kind is ProviderFailureKind.UNAUTHORISED
+    assert failed.value.reason is None
+
+
+async def test_a_value_at_the_cut_is_masked_before_it_is_cut() -> None:
+    lead = "x" * 294 + " "
+
+    def echo_phone(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(422, text=f"{lead}9876543210 and more")
+
+    with pytest.raises(ProviderCallFailedError) as failed:
+        await _invocation(echo_phone).support(
+            PROVIDER,
+            {**ATTRIBUTES, "applicantMobile": "«phone_1»"},
+            "txn-1",
+            visibility=Visibility(values={"«phone_1»": "9876543210"}),
+        )
+
+    assert failed.value.reason == f"{lead}«phon"
+
+
 async def test_an_unreadable_2xx_is_outcome_unknown() -> None:
     def nack(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"message": {"status": "NACK"}})

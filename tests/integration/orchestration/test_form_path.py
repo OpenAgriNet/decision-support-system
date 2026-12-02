@@ -757,12 +757,10 @@ async def test_a_failure_without_a_body_keeps_the_fixed_text() -> None:
     assert compose.calls == 0
 
 
-async def test_an_internal_error_is_never_composed() -> None:
+async def test_a_refusal_of_our_credentials_ends_internal_with_the_fixed_text() -> None:
     compose = _FakeCompose("must not be written")
     orch, _ = _build_orchestrator_and_turn_sink(
-        invocation=_support_fails(
-            ProviderFailureKind.UNAUTHORISED, reason="bad api key k-123"
-        ),
+        invocation=_support_fails(ProviderFailureKind.UNAUTHORISED),
         compose=compose,
     )
 

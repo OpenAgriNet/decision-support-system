@@ -9,8 +9,13 @@ from dss.core.shared.models import ProviderFailureKind
 _REQUEST = httpx.Request("POST", "https://provider.example/support")
 
 
-def _status_error(status_code: int, *, body: str = "") -> httpx.HTTPStatusError:
-    response = httpx.Response(status_code, text=body, request=_REQUEST)
+def _status_error(
+    status_code: int, *, body: str = "", content_type: str | None = "text/plain"
+) -> httpx.HTTPStatusError:
+    headers = {"content-type": content_type} if content_type is not None else {}
+    response = httpx.Response(
+        status_code, content=body.encode(), headers=headers, request=_REQUEST
+    )
     return httpx.HTTPStatusError("failed", request=_REQUEST, response=response)
 
 
@@ -99,14 +104,32 @@ _PROD_NOT_FOUND = (
 )
 
 
-def test_the_reason_is_the_body() -> None:
-    assert reason_of(_status_error(404, body=_PROD_NOT_FOUND)) == _PROD_NOT_FOUND
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "text/plain",
+        "application/json",
+        "application/problem+json",
+        "application/json; charset=utf-8",
+        "Text/Plain; charset=utf-8",
+    ],
+)
+def test_a_plain_text_or_json_body_is_the_reason(content_type: str) -> None:
+    error = _status_error(404, body=_PROD_NOT_FOUND, content_type=content_type)
+
+    assert reason_of(error) == _PROD_NOT_FOUND
 
 
-def test_an_html_body_is_its_reason_as_is() -> None:
+def test_an_html_body_has_no_reason() -> None:
     page = "<html><body>Bad gateway</body></html>"
 
-    assert reason_of(_status_error(502, body=page)) == page
+    assert reason_of(_status_error(502, body=page, content_type="text/html")) is None
+
+
+def test_a_body_without_a_content_type_has_no_reason() -> None:
+    error = _status_error(404, body=_PROD_NOT_FOUND, content_type=None)
+
+    assert reason_of(error) is None
 
 
 @pytest.mark.parametrize("body", ["", "  "], ids=["empty", "blank"])

@@ -26,7 +26,10 @@ class ProviderCallFailedError(Exception):
     catch it without importing an adapter.
 
     Raised only once the adapter's retries are exhausted. ``reason`` is the
-    provider's reply body, masked; ``None`` when it sent none.
+    provider's plain-text or JSON reply, masked, then cut to 300 characters.
+    It is ``None`` when the reply had no such body, and always ``None`` for
+    ``UNAUTHORISED``: callers pass it on as is, so it must never carry our
+    credentials.
     """
 
     def __init__(

@@ -11,6 +11,7 @@ _NOT_TAKEN_IN_STATUSES = frozenset(
     {HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_REQUESTS}
 )
 _UNAUTHORISED_STATUSES = frozenset({HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN})
+_READABLE_MEDIA_TYPES = frozenset({"text/plain", "application/json"})
 
 
 def was_not_taken_in(error: httpx.HTTPError) -> bool:
@@ -44,5 +45,17 @@ def _is_client_error(status_code: int) -> bool:
 def reason_of(error: httpx.HTTPError) -> str | None:
     if not isinstance(error, httpx.HTTPStatusError):
         return None
+    if not _is_plain_text_or_json(error.response):
+        return None
     body = error.response.text
     return body if body.strip() else None
+
+
+def _is_plain_text_or_json(response: httpx.Response) -> bool:
+    media_type = _media_type_of(response)
+    return media_type in _READABLE_MEDIA_TYPES or media_type.endswith("+json")
+
+
+def _media_type_of(response: httpx.Response) -> str:
+    content_type = response.headers.get("content-type", "")
+    return content_type.split(";", 1)[0].strip().lower()

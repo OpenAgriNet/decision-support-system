@@ -64,6 +64,7 @@ _MALFORMED_RESPONSE = (json.JSONDecodeError, UnicodeDecodeError, ValidationError
 
 _DEFAULT_STATUS_DESCRIPTOR = {"code": "DRAFT", "name": "Draft"}
 _DEFAULT_OFFER_ID = "offer:open-data"
+_MAX_REASON_CHARS = 300
 
 
 def _build_commitment(resources: list[dict], **other_fields: object) -> dict[str, Any]:
@@ -570,18 +571,29 @@ def _as_call_error(
     *,
     visibility: Visibility,
 ) -> ProviderCallFailedError:
-    reason = reason_of(error)
+    kind = kind_of(error)
     return ProviderCallFailedError(
         endpoint,
         capability.capability,
-        kind_of(error),
-        reason=visibility.conceal(reason) if reason is not None else None,
+        kind,
+        reason=_reason_to_pass_on(error, kind, visibility=visibility),
         retry_after_seconds=(
             _retry_after_seconds(error.response)
             if isinstance(error, httpx.HTTPStatusError)
             else None
         ),
     )
+
+
+# A refusal of our credentials is an internal error: its body stays here.
+# Cut after concealing, so a cut never splits a value before it is masked.
+def _reason_to_pass_on(
+    error: httpx.HTTPError, kind: ProviderFailureKind, *, visibility: Visibility
+) -> str | None:
+    reason = reason_of(error)
+    if reason is None or kind is ProviderFailureKind.UNAUTHORISED:
+        return None
+    return visibility.conceal(reason)[:_MAX_REASON_CHARS]
 
 
 def _unreadable_reply_error(
