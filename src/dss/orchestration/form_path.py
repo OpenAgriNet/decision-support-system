@@ -205,22 +205,22 @@ class FormPath:
         ask = self._ask_for(submission.context)
 
         if isinstance(details, UnknownForm) or action is None or ask is None:
-            return await self._finish_turn(
+            return await self._finish_with_fixed_answer(
                 end_for_unknown_form(self._clarification_text), form_turn
             )
 
         if is_done(session.forms, submission.form_id):
-            return await self._finish_turn(
+            return await self._finish_with_fixed_answer(
                 end_for_already_filed(self._clarification_text), form_turn
             )
 
         if isinstance(details, FormErrors):
-            return await self._finish_turn(
+            return await self._finish_with_fixed_answer(
                 end_for_form_errors(details, self._clarification_text), form_turn
             )
         # Before init: an init response could never find this form again.
         if action.needs_init() and not session.is_kept:
-            return await self._finish_turn(
+            return await self._finish_with_fixed_answer(
                 end_for_session_not_kept(self._clarification_text), form_turn
             )
 
@@ -230,7 +230,7 @@ class FormPath:
             return await self._refuse(decision, form_turn)
         provider = await self._find_form_provider(form.ask, form_turn)
         if provider is None:
-            return await self._finish_turn(
+            return await self._finish_with_fixed_answer(
                 end_for_no_provider(form.ask, self._clarification_text), form_turn
             )
         # One form waits for init at a time: this form's call replaces any
@@ -273,7 +273,7 @@ class FormPath:
                 self._clarification_text,
                 action=ProviderAction(form.action.context.action),
             )
-            return await self._end_failed_call(
+            return await self._explain_failure_and_finish(
                 response, ending, form.ask, redaction, form_turn
             )
         # Before the answer streams: a closed screen must still leave it done.
@@ -304,7 +304,7 @@ class FormPath:
                     form_turn, flow, redaction, session
                 )
             case NoInitPending() | SavedDetailsUnusable():
-                return await self._update_forms_and_end(
+                return await self._save_forms_and_finish(
                     decide_with_no_waiting_flow(
                         session.forms, flow, self._clarification_text
                     ),
@@ -321,7 +321,7 @@ class FormPath:
     ) -> _Reply:
         init_response = redaction.form
         if not isinstance(init_response, ValidSubmission):
-            return await self._finish_turn(
+            return await self._finish_with_fixed_answer(
                 end_for_invalid_form(init_response, self._clarification_text),
                 form_turn,
             )
@@ -356,7 +356,7 @@ class FormPath:
                 now=datetime.now(UTC),
             )
             session.update_forms(decision.forms)
-            return await self._end_failed_call(
+            return await self._explain_failure_and_finish(
                 response, decision.ending, flow.ask, redaction, form_turn
             )
         session.update_forms(with_details_form_done(session.forms, flow))
@@ -372,7 +372,7 @@ class FormPath:
         evidence = assemble_evidence([(ask.id, response)], asks=(ask,))
         return self._stream_answer(evidence, redaction, form_turn)
 
-    async def _end_failed_call(
+    async def _explain_failure_and_finish(
         self,
         failure: Failure,
         ending: FlowEnding,
@@ -381,7 +381,7 @@ class FormPath:
         form_turn: _FormTurn,
     ) -> _Reply:
         if failure.reason is None:
-            return await self._finish_turn(ending, form_turn)
+            return await self._finish_with_fixed_answer(ending, form_turn)
         evidence = assemble_evidence((), asks=(ask,), failures=(failure,))
         return self._stream_answer(evidence, redaction, form_turn, ending=ending)
 
@@ -434,7 +434,7 @@ class FormPath:
         details = form.details
         init = find_init_call(details, self._forms)
         if not isinstance(init, InitCall):
-            return await self._finish_turn(
+            return await self._finish_with_fixed_answer(
                 end_for_failed_init(
                     init, details=submission, text=self._clarification_text
                 ),
@@ -453,11 +453,11 @@ class FormPath:
                 init_reply, details=submission, text=self._clarification_text
             )
             if isinstance(init_reply, Failure):
-                return await self._end_failed_call(
+                return await self._explain_failure_and_finish(
                     init_reply, ending, form.ask, redaction, form_turn
                 )
-            return await self._finish_turn(ending, form_turn)
-        return await self._update_forms_and_end(
+            return await self._finish_with_fixed_answer(ending, form_turn)
+        return await self._save_forms_and_finish(
             # The details are kept as typed, not masked: the call after the init
             # response needs the real values, and the tags last one turn. A done
             # form keeps none.
@@ -474,13 +474,13 @@ class FormPath:
             form_turn,
         )
 
-    async def _update_forms_and_end(
+    async def _save_forms_and_finish(
         self, decision: FlowDecision, session: Session, form_turn: _FormTurn
     ) -> TurnFinished:
         session.update_forms(decision.forms)
-        return await self._finish_turn(decision.ending, form_turn)
+        return await self._finish_with_fixed_answer(decision.ending, form_turn)
 
-    async def _finish_turn(
+    async def _finish_with_fixed_answer(
         self, ending: FlowEnding, form_turn: _FormTurn
     ) -> TurnFinished:
         return await self._closer.finish(
@@ -589,7 +589,8 @@ class FormPath:
     async def _refuse(
         self, decision: ModerationDecision, form_turn: _FormTurn
     ) -> TurnFinished:
-        # Not _finish_turn: TextPath shares refusal_for, which builds the outcome.
+        # Not _finish_with_fixed_answer: TextPath shares refusal_for, which
+        # builds the outcome.
         outcome, refusal = refusal_for(decision)
         return await self._finish_with_outcome(outcome, refusal, form_turn)
 

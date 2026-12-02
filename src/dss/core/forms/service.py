@@ -533,7 +533,7 @@ def end_for_failed_call(
     *,
     action: ProviderAction,
 ) -> FlowEnding:
-    return _end_with(
+    return _end_from_exit(
         submission,
         _FIRST_CALL_EXITS[action][failure.kind],
         text,
@@ -544,7 +544,7 @@ def end_for_failed_call(
 def end_for_init_without_challenge(
     submission: FormSubmission, text: ClarificationText
 ) -> FlowEnding:
-    return _end_with(
+    return _end_from_exit(
         submission,
         _FIRST_CALL_EXITS[ProviderAction.INIT][ProviderFailureKind.REFUSED],
         text,
@@ -556,24 +556,24 @@ def cause_for_failed_init(kind: ProviderFailureKind) -> Cause:
     return _FIRST_CALL_EXITS[ProviderAction.INIT][kind].cause
 
 
-def _end_with(
+def _end_from_exit(
     submission: FormSubmission,
     failure_exit: FailureExit,
     text: ClarificationText,
     *,
     retry_after_seconds: int | None,
 ) -> FlowEnding:
-    told = answer_with_text(failure_exit.text(text))
+    message = answer_with_text(failure_exit.text(text))
     if not failure_exit.hands_form_back:
         return FlowEnding(
-            status=failure_exit.status, cause=failure_exit.cause, answer=told
+            status=failure_exit.status, cause=failure_exit.cause, answer=message
         )
     return FlowEnding(
         status=failure_exit.status,
         cause=failure_exit.cause,
         answer=ComposedAnswer(
             content=(
-                *told.content,
+                *message.content,
                 FormErrorBlock(
                     form_id=submission.form_id,
                     context=submission.context,

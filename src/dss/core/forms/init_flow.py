@@ -108,7 +108,7 @@ def end_for_failed_init(
 ) -> FlowEnding:
     match failure:
         case InitNotConfigured():
-            return _ended_for_good(INTERNAL_ERROR_EXIT, text)
+            return _end_with_text_only(INTERNAL_ERROR_EXIT, text)
         case InitReplyWithoutChallenge():
             return end_for_init_without_challenge(details, text)
         case Failure():
@@ -128,7 +128,7 @@ def decide_after_sent_init(  # noqa: PLR0913
     now: datetime,
 ) -> FlowDecision:
     method = known_method_of(challenge)
-    return _awaiting_init(
+    return _wait_for_init_response(
         with_init_awaited(
             forms, submission, provider=provider, challenge_method=method, now=now
         ),
@@ -148,7 +148,7 @@ def decide_after_resent_init(  # noqa: PLR0913
     now: datetime,
 ) -> FlowDecision:
     method = known_method_of(challenge)
-    return _awaiting_init(
+    return _wait_for_init_response(
         with_init_awaited(
             forms,
             flow.entry.submission,
@@ -156,12 +156,14 @@ def decide_after_resent_init(  # noqa: PLR0913
             challenge_method=method,
             now=now,
         ),
-        _init_form_again(form_id, init_form, method),
+        _init_form_offered_again(form_id, init_form, method),
         text.init_resent,
     )
 
 
-def _awaiting_init(forms: FormRecords, offer: FormBlock, line: str) -> FlowDecision:
+def _wait_for_init_response(
+    forms: FormRecords, offer: FormBlock, line: str
+) -> FlowDecision:
     return FlowDecision(
         forms=forms,
         ending=FlowEnding(
@@ -182,15 +184,17 @@ def end_for_failed_resend(
     text: ClarificationText,
 ) -> FlowEnding:
     def offer() -> FormBlock:
-        return _init_form_again(form_id, init_form, flow.entry.challenge_method)
+        return _init_form_offered_again(form_id, init_form, flow.entry.challenge_method)
 
     match failure:
         case Failure(kind=ProviderFailureKind.UNAUTHORISED):
-            return _ended_for_good(INTERNAL_ERROR_EXIT, text)
+            return _end_with_text_only(INTERNAL_ERROR_EXIT, text)
         case InitReplyWithoutChallenge():
-            return _ended_with_resend_not_sent(Cause.PROVIDER_REJECTED, offer(), text)
+            return _end_with_init_form_offered_again(
+                Cause.PROVIDER_REJECTED, offer(), text
+            )
         case Failure():
-            return _ended_with_resend_not_sent(
+            return _end_with_init_form_offered_again(
                 cause_for_failed_init(failure.kind),
                 offer(),
                 text,
@@ -198,7 +202,7 @@ def end_for_failed_resend(
             )
 
 
-def _ended_with_resend_not_sent(
+def _end_with_init_form_offered_again(
     cause: Cause,
     offer: FormBlock,
     text: ClarificationText,
@@ -218,7 +222,7 @@ def offers_action(flow: WaitingFlow, name: FormActionName) -> bool:
     return any(action.name is name for action in offered)
 
 
-def _init_form_again(
+def _init_form_offered_again(
     form_id: str, init_form: FormDefinition, method: ChallengeMethod | None
 ) -> FormBlock:
     return FormBlock(
@@ -318,7 +322,9 @@ def decide_after_failed_init_response(  # noqa: PLR0913
     action = ProviderAction(flow.action.context.action)
     exit_for_failure = _INIT_RESPONSE_EXITS[action][failure.kind]
     if not exit_for_failure.hands_form_back:
-        return FlowDecision(forms=forms, ending=_ended_for_good(exit_for_failure, text))
+        return FlowDecision(
+            forms=forms, ending=_end_with_text_only(exit_for_failure, text)
+        )
     return FlowDecision(
         forms=with_init_awaited(
             forms,
@@ -327,7 +333,7 @@ def decide_after_failed_init_response(  # noqa: PLR0913
             challenge_method=flow.entry.challenge_method,
             now=now,
         ),
-        ending=_ended_with_init_form_back(
+        ending=_end_with_init_form_back(
             exit_for_failure,
             failure,
             init_response,
@@ -370,7 +376,7 @@ _INIT_RESPONSE_EXITS: Mapping[
 }
 
 
-def _ended_for_good(
+def _end_with_text_only(
     exit_for_failure: FailureExit, text: ClarificationText
 ) -> FlowEnding:
     return FlowEnding(
@@ -381,7 +387,7 @@ def _ended_for_good(
 
 
 # Only a form handed back says when to send it again.
-def _ended_with_init_form_back(
+def _end_with_init_form_back(
     exit_for_failure: FailureExit,
     failure: Failure,
     init_response: FormSubmission,
@@ -394,7 +400,7 @@ def _ended_with_init_form_back(
         answer=_init_form_handed_back(
             init_response,
             init_form,
-            told=exit_for_failure.text(text),
+            message=exit_for_failure.text(text),
             field_error=text.field_recheck,
         ),
         retry_after_seconds=failure.retry_after_seconds,
@@ -406,12 +412,12 @@ def _init_form_handed_back(
     init_response: FormSubmission,
     init_form: FormDefinition,
     *,
-    told: str,
+    message: str,
     field_error: str,
 ) -> ComposedAnswer:
     return ComposedAnswer(
         content=(
-            TextBlock(text=told),
+            TextBlock(text=message),
             FormErrorBlock(
                 form_id=init_response.form_id,
                 context=init_response.context,

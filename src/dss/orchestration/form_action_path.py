@@ -95,11 +95,13 @@ class FormActionPath:
         self._turns.opened(ctx, texts.turn)
         match turn.input.name:
             case FormActionName.RESEND_INIT:
-                yield await self._resend_init(action_turn, texts.visibility, session)
+                yield await self._handle_resend_press(
+                    action_turn, texts.visibility, session
+                )
             case unknown:
                 assert_never(unknown)
 
-    async def _resend_init(
+    async def _handle_resend_press(
         self, action_turn: _ActionTurn, visibility: Visibility, session: Session
     ) -> TurnFinished:
         flow = find_waiting_flow(
@@ -115,7 +117,7 @@ class FormActionPath:
         ):
             flow = NoInitPending()
         if not isinstance(flow, WaitingFlow):
-            return await self._update_forms_and_end(
+            return await self._save_forms_and_finish(
                 decide_with_no_waiting_flow(
                     session.forms, flow, self._clarification_text
                 ),
@@ -124,7 +126,7 @@ class FormActionPath:
             )
         init = find_init_call(flow.details, self._forms)
         if not isinstance(init, InitCall):
-            return await self._finish(
+            return await self._finish_with_fixed_answer(
                 end_for_failed_init(
                     init, details=flow.entry.submission, text=self._clarification_text
                 ),
@@ -155,7 +157,7 @@ class FormActionPath:
         )
         form_id = action_turn.turn.input.form_id
         if isinstance(init_reply, Failure | InitReplyWithoutChallenge):
-            return await self._finish(
+            return await self._finish_with_fixed_answer(
                 end_for_failed_resend(
                     init_reply,
                     flow,
@@ -165,7 +167,7 @@ class FormActionPath:
                 ),
                 action_turn,
             )
-        return await self._update_forms_and_end(
+        return await self._save_forms_and_finish(
             decide_after_resent_init(
                 session.forms,
                 flow,
@@ -179,13 +181,13 @@ class FormActionPath:
             action_turn,
         )
 
-    async def _update_forms_and_end(
+    async def _save_forms_and_finish(
         self, decision: FlowDecision, session: Session, action_turn: _ActionTurn
     ) -> TurnFinished:
         session.update_forms(decision.forms)
-        return await self._finish(decision.ending, action_turn)
+        return await self._finish_with_fixed_answer(decision.ending, action_turn)
 
-    async def _finish(
+    async def _finish_with_fixed_answer(
         self, ending: FlowEnding, action_turn: _ActionTurn
     ) -> TurnFinished:
         return await self._closer.finish(
