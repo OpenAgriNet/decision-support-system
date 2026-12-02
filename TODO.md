@@ -419,6 +419,13 @@
   `context` first would keep that and lose the error message. No known
   provider does this; the one prod sample is about 140 characters. If one
   does, take `message.error.message` from a JSON reply and cut that.
+- **The mock's resend triggers remember an id until it restarts.** With
+  `RESEND404` (and the other `RESEND…` triggers) in a PM-KISAN enrolment id,
+  the mock fails every `/init` for that id after the first, not only a
+  resend. So a second complaint with the same id fails at the details step,
+  before the OTP form. Use a fresh id per test, like `KISANRESEND404A`, or
+  restart the mock. Fix if it gets in the way: fail only while that
+  complaint's OTP is still waiting.
 
 ## Stubs pending real implementations
 
