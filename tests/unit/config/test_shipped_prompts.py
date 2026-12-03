@@ -599,6 +599,7 @@ def test_localizer_prompt_orders_names_and_options_kept_verbatim() -> None:
     assert "scheme name" in prompt
     assert "verbatim" in prompt
     assert "numbered list" in prompt
+    assert "every other word is rendered" in prompt
 
 
 def test_localizer_prompt_names_the_target_language() -> None:

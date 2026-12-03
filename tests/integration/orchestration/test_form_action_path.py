@@ -16,6 +16,7 @@ from dss.core.forms.models import (
 from dss.core.shared.models import (
     Cause,
     ProviderAction,
+    ProviderFailureKind,
     TextBlock,
     TurnStatus,
     UserTurn,
@@ -91,7 +92,9 @@ async def test_resend_with_nothing_waiting_calls_nobody() -> None:
 
 
 async def test_a_resend_the_provider_did_not_take_keeps_the_otp_form_open() -> None:
-    orch, store, _ = _build_kisan_orchestrator(_init_failed(503))
+    orch, store, _ = _build_kisan_orchestrator(
+        _init_failed(ProviderFailureKind.NOT_SENT)
+    )
     _save_waiting(store, "offer-1")
 
     finished = _finished(await _collect(orch, _resend_turn()))

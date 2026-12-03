@@ -406,6 +406,38 @@
   (a form was offered, not yet sent back) and `FAILED` (sent back with
   errors). Neither is written today: the DSS keeps no record of an offered
   form, nor of a submission that failed its checks.
+- **An ADR for reading provider failures at the invocation adapter.** The
+  adapter reads a failed call by its kind, not its status code, and reads no
+  Beckn error codes. The ADR is still to be written. See
+  [PR #187](https://github.com/OpenAgriNet/decision-support-system/pull/187).
+- **The cut to 300 characters can split a mask tag.** A provider's reason is
+  masked, then cut (`_reason_to_pass_on` in `adapters/invocation/client.py`).
+  When the cut lands inside a tag, a stump such as `«phon` is left. It is not a
+  whole tag, so it is never swapped back, and the farmer may see it. No value
+  leaks. Fix: after the cut, drop a tag that was never closed.
+- **The cut keeps the first 300 characters.** A long JSON reply that puts its
+  `context` first would keep that and lose the error message. No known
+  provider does this; the one prod sample is about 140 characters. If one
+  does, take `message.error.message` from a JSON reply and cut that.
+- **The mock's resend triggers remember an id until it restarts.** With
+  `RESEND404` (and the other `RESEND…` triggers) in a PM-KISAN enrolment id,
+  the mock fails every `/init` for that id after the first, not only a
+  resend. So a second complaint with the same id fails at the details step,
+  before the OTP form. Use a fresh id per test, like `KISANRESEND404A`, or
+  restart the mock. Fix if it gets in the way: fail only while that
+  complaint's OTP is still waiting.
+- **Better names for the failure rules.** `FailureExit` (in
+  `core/forms/models.py`) is one row of a table: for a failed call of one
+  kind, the status, cause, fixed text and whether the form comes back. "Exit"
+  does not say that. The names built on it need a rename too:
+  `_FIRST_CALL_EXITS` (`core/forms/service.py`), `_INIT_RESPONSE_EXITS`
+  (`core/forms/init_flow.py`), `exit_with_form_back`, `exit_with_text_only`,
+  `INTERNAL_ERROR_EXIT`, `_end_from_exit`, and the `failure_exit` and
+  `exit_for_failure` parameters. Ideas so far: `FailureHandling` (free, like
+  `ValueHandling`), `FailureProfile`, `FailureRule`. Avoid `FailureMode` (that
+  is what `ProviderFailureKind` is, and `FailMode` exists), `FailurePolicy`
+  (clashes with tenant policies) and `FailureOutcome` (close to
+  `TurnOutcome`).
 
 ## Stubs pending real implementations
 

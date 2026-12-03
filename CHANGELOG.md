@@ -20,6 +20,22 @@
 - `--ref` is removed from the fetch script; passing it now fails as an
   unknown argument. `DSS_SCHEMA_PACK_REF` and `SCHEMA_PACK_REF` are removed
   and ignored if still set (#252)
+- A failed provider call is read by its kind, not its HTTP status code: not
+  sent, refused, outcome unknown, or our own credentials refused.
+  The `provider_call_failed` log line, the auth warning and the planner's
+  trace line name the kind. The provider-call span attribute `failure_class`
+  is now `failure_kind`. Only the invocation adapter's own lines keep the
+  status code (#207)
+- The fixed texts no longer say "desk" or "grievance". A refused filing says
+  "The provider did not accept your complaint. Check the details and send it
+  again." instead of "try again later" (#207)
+- When a provider says why a form failed, the farmer first hears that reason
+  in a sentence or two, then the usual text. A wrong OTP on a status check
+  still ends the check, but the farmer hears why. If writing the reason
+  fails, what was already written stays and the usual text follows (#207)
+- Only a provider's plain-text or JSON reply counts as its reason, cut to 300
+  characters. An HTML page is not a reason. A refusal of our credentials
+  carries no reason, so its reply reaches neither the farmer nor a trace (#207)
 - The composer gives the latest figure for the place asked about, or says
   it had none and gives each other place's latest, naming the place and
   date of every figure. A mandi price reply covers a whole district over
@@ -45,6 +61,22 @@
 ### Fixed
 - `init` and `status` now send an offer on their commitment, as `select`
   does. PM-KISAN refused `init` without one (#207)
+- A complaint filing is sent again only when it surely never reached the
+  provider. After a timeout or a server error it is not resent, so it cannot
+  be filed twice (#207)
+- A filing or status check the provider refuses with a 404, 409 or 422 now
+  says it was rejected, not "try again later" (#207)
+- When the network refuses the DSS's own credentials (401, 403) on a filing or
+  status check, the farmer hears "something went wrong on our side", with no
+  form back, not "rejected" (#207)
+- A filing that timed out, got a server error, or got a reply the DSS cannot
+  read hands no form back. It says "We could not confirm whether this went
+  through. Check before sending it again.", so it cannot be filed twice (#207)
+- A status check whose reply the DSS cannot read says "try again later", not
+  "rejected" (#207)
+- A refused connection is read as "not sent", not "outcome unknown". On the
+  call with the OTP, the OTP form stays waiting instead of ending the flow
+  (#207)
 - The assistant no longer asks "Which scheme?" after the farmer named the
   scheme. A small intent model left the scheme out of its reply; it must now
   write every field. The reply uses shorter field names, so this step is not
