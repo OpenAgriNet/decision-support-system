@@ -178,11 +178,6 @@ _LONGEST_ONE_LINE_ANSWER = 255
 # Only formats a client can draw as their own input. A date-time or uri input
 # may send a value the pack's pattern refuses, so those stay text.
 _KIND_FOR_FORMAT: Mapping[str, FieldKind] = {"date": FieldKind.DATE}
-# What a kind's value must look like when the pack gives no pattern, so a
-# client that draws the field as plain text still checks it.
-_PATTERN_FOR_KIND: Mapping[FieldKind, str] = {
-    FieldKind.DATE: r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-}
 # camelCase, an acronym before a word (`PMKISANId`), letters before digits.
 _WORD_BREAK = re.compile(
     r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Za-z])(?=[0-9])"
@@ -197,7 +192,7 @@ def _to_form_field(field: ActionField) -> FieldDefinition:
         kind=kind,
         rules=FieldRules(
             required=True,
-            pattern=field.pattern or _PATTERN_FOR_KIND.get(kind),
+            pattern=field.pattern,
             min_length=field.min_length,
             max_length=field.max_length,
             options=tuple(_option_for(value) for value in field.allowed_values),

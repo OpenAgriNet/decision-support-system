@@ -37,9 +37,9 @@ Chosen option: **1.**
   stays text, checked by its pattern.
 - Order: a credential is `secret`, a list of values is `select`, then
   a date, then by length `textarea` or `text`.
-- A date field always carries a pattern. When the pack gives none, the
-  DSS adds `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`, so an app that draws text
-  still checks it.
+- A date field's pattern comes from the pack only. The DSS adds none
+  of its own: the pack is the source of truth, and today's packs give
+  one (`CalendarDate`).
 - The DSS still checks only the pattern. A real-date check is the
   app's job.
 - A date is not moderated: it is digits and dashes.
@@ -55,7 +55,7 @@ email).
 
 - `kind` gains `date`. `kind` is already an open set, so the change is
   additive and stays `/v1`. An app that draws an unknown kind as text
-  shows a text box with the pattern.
+  shows a text box with the pack's pattern, if it gives one.
 - experience-api changes no code: it passes `kind` on as a string.
 - An app with a date picker sends `YYYY-MM-DD` whatever the farmer's
   locale shows.

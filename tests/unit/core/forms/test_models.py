@@ -166,19 +166,6 @@ def test_options_make_a_select_however_long_the_answer() -> None:
     assert form.fields[0].kind is FieldKind.SELECT
 
 
-def test_a_date_with_no_pattern_is_checked_as_iso() -> None:
-    """A client that draws no date input falls back on the pattern alone."""
-    form = _form_of(_farmer("filedOn", format="date"))
-
-    assert form.fields[0].rules.pattern == "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-
-
-def test_a_pack_pattern_wins_over_the_date_default() -> None:
-    form = _form_of(_farmer("filedOn", format="date", pattern="^2024-[0-9]{2}$"))
-
-    assert form.fields[0].rules.pattern == "^2024-[0-9]{2}$"
-
-
 @pytest.mark.parametrize(
     ("rules", "kind"),
     [
