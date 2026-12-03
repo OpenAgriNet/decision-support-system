@@ -102,7 +102,11 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   continues, leaves waiting or drops each, and the values it gives; code
   swaps tags back, checks each value against its field's rules, and applies
   what intent said without second-guessing it. Other asks
-  are read again from the history.
+  are read again from the history. Once every field is in, code files the
+  form in the same turn, with the form path's own steps, before the planner
+  runs; the provider's answer joins the evidence. A scheme with init sends
+  init, keeps the details waiting, and asks for the OTP in text; intent
+  reads it, and the details go with it. The OTP is never saved.
 - Session state: Redis (ADR-0022), through `redis` (redis-py). A `SessionStore`
   (orchestration) over a plain `KeyValueStore` port: `get`, `set` with a time
   to live, and redis-py's single-server lock (not Redlock), ownerless, with

@@ -284,6 +284,18 @@ def test_a_group_of_form_fields_is_asked_together_by_label() -> None:
     assert "grievance.description" not in rendered
 
 
+def test_the_otp_is_asked_for_as_the_code_the_provider_sent() -> None:
+    """The pack names it `challenge.response.value`. Asked by that label, the
+    farmer would not know what to type."""
+
+    (otp,) = find_action_schema(PMKISAN_SUPPORT).init_fields()
+
+    rendered = render_evidence(_waiting_on(Slot(otp.path, Missing(), field=otp)))
+
+    assert "One-time password (OTP) the provider sent" in rendered
+    assert "Challenge response value" not in rendered
+
+
 def test_a_missing_action_asks_new_or_old() -> None:
     """Asked by its name, it would read "which action?", which means nothing
     to a farmer."""

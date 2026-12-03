@@ -487,7 +487,7 @@ _OPEN_COMPLAINT = StoredAsk(
         action=ProviderAction.SUPPORT,
         scheme=Scheme(code="PM-KISAN", name="PM Kisan Samman Nidhi"),
     ),
-    fields=(StoredField(name="enrolmentId", value="PMK1"),),
+    fields=(StoredField(name="enrolmentId", label="Enrolment id", value="PMK1"),),
     status=AskStatus.OPEN,
 )
 

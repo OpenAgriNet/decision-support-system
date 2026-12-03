@@ -560,6 +560,18 @@ def end_for_call_cause(
     )
 
 
+def as_text_only(ending: FlowEnding) -> FlowEnding:
+    """For a client that cannot show forms: what the ending says, without the
+    form it hands back."""
+
+    text_blocks = tuple(
+        block for block in ending.answer.content if isinstance(block, TextBlock)
+    )
+    return ending.model_copy(
+        update={"answer": ending.answer.model_copy(update={"content": text_blocks})}
+    )
+
+
 def answer_with_form(offer: FormBlock, text: str) -> ComposedAnswer:
     return ComposedAnswer(content=(TextBlock(text=text), offer))
 

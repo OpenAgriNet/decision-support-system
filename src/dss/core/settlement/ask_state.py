@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
-from dss.core.forms.models import FieldSource, JsonScalar, label_for
+from dss.core.forms.models import FieldSource, JsonScalar, label_of
 from dss.core.intent.models import (
     Ask,
     AskId,
@@ -49,6 +49,8 @@ class StoredField(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
+    # Kept: the OTP's says what it is, and its name does not.
+    label: str
     # None until we have one. Never the OTP's: it is used and dropped.
     value: JsonScalar | None = None
     input_state: InputState = InputState.PENDING
@@ -89,6 +91,7 @@ def store_ask(
 def _store_field(slot: Slot, *, is_asked: bool) -> StoredField:
     return StoredField(
         name=slot.name,
+        label=label_of(slot.field),
         value=_kept_value(slot),
         input_state=_input_state_of(slot, is_asked=is_asked),
         choices=tuple(str(choice) for choice in slot.field.allowed_values)
@@ -204,7 +207,7 @@ def _brief(open_ask: StoredAsk) -> OpenAskBrief:
         fields=tuple(
             OpenFieldBrief(
                 name=field.name,
-                label=label_for(field.name),
+                label=field.label,
                 is_given=field.value is not None,
                 is_asked=field.input_state is InputState.ASKED,
                 choices=field.choices,

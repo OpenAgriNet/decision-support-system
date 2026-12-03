@@ -57,6 +57,7 @@ from tests.support.fakes import (
     FakeSchemeCatalog,
 )
 from tests.support.settlement import settles_every_ask
+from tests.support.text_filing import files_nothing
 from tests.support.turn_events import assert_well_formed
 
 CHUNKS = ("Wheat is ", "2,2", "75 Rs [1].")
@@ -90,6 +91,7 @@ def _build(
         edge_translation=EdgeTranslation(routes={}),
         forms=FormRegistry(),
         settle_asks=settles_every_ask,
+        file_text_forms=files_nothing,
     )
     orch = Orchestrator(
         paths={TextQuery: text_path},
@@ -224,6 +226,7 @@ async def test_the_real_component_streams_through_the_runner() -> None:
         edge_translation=EdgeTranslation(routes={}),
         forms=FormRegistry(),
         settle_asks=settles_every_ask,
+        file_text_forms=files_nothing,
     )
     orch = Orchestrator(
         paths={TextQuery: text_path},

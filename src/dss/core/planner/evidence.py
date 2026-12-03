@@ -35,15 +35,17 @@ from dss.core.provider_discovery.models import AnswerSource, DiscoveredAnswer
 from dss.core.settlement.models import AskSettlement, Settled
 
 
-def assemble_evidence(
+def assemble_evidence(  # noqa: PLR0913
     raw_answers: Sequence[tuple[AskId, DiscoveredAnswer]],
     *,
     asks: Sequence[Ask],
     direct_answers: Sequence[tuple[AskId, DiscoveredAnswer]] = (),
     failures: Sequence[Failure] = (),
     awaiting: Mapping[AskId, FormDefinition] | None = None,
+    first_source_number: int = 1,
 ) -> Evidence:
-    """Sources are numbered from 1 in first-seen order, direct answers first.
+    """Sources are numbered from `first_source_number` in first-seen order,
+    direct answers first.
 
     ``direct_answers`` must be passed in: a Direct resource needs no call, so
     it never appears in ``raw_answers``."""
@@ -55,7 +57,7 @@ def assemble_evidence(
         origin = answer.origin
         if origin not in numbered_source:
             numbered_source[origin] = _source_of(
-                answer, number=len(numbered_source) + 1
+                answer, number=first_source_number + len(numbered_source)
             )
         results.append(
             Result(
@@ -70,6 +72,25 @@ def assemble_evidence(
             asks, results=results, failures=failures, awaiting=awaiting
         ),
     )
+
+
+def with_filed_answers(
+    evidence: Evidence, filed: Sequence[tuple[Ask, DiscoveredAnswer]]
+) -> Evidence:
+    """Adds the answers to forms filed in code, not by the planner. Their
+    sources are numbered after the evidence's own; each replaces any entry
+    its ask already has."""
+
+    filed_evidence = assemble_evidence(
+        [(ask.id, answer) for ask, answer in filed],
+        asks=[ask for ask, _ in filed],
+        first_source_number=len(evidence.sources) + 1,
+    )
+    filed_ids = {entry.ask.id for entry in filed_evidence.ask_evidences}
+    kept = tuple(
+        entry for entry in evidence.ask_evidences if entry.ask.id not in filed_ids
+    )
+    return replace(evidence, ask_evidences=(*kept, *filed_evidence.ask_evidences))
 
 
 def _source_of(answer: DiscoveredAnswer, *, number: int) -> Source:

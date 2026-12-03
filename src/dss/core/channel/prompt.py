@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 
-from dss.core.forms.models import FormSubmission, label_for
+from dss.core.forms.models import FormSubmission, label_for, label_of
 from dss.core.intent.models import Ask, ResolvedPlace, Scheme
 from dss.core.planner.markers import (
     CONVERSATION,
@@ -250,7 +250,7 @@ def _render_unsettled(ask_evidence: AskEvidence) -> list[str]:
 def _field_brief(slot: Slot) -> str:
     """The label and choices come from the pack, never from the farmer."""
 
-    label = label_for(slot.name)
+    label = label_of(slot.field) if slot.field else label_for(slot.name)
     choices = slot.field.allowed_values if slot.field else ()
     if not choices:
         return label

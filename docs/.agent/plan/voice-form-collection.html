@@ -1,0 +1,253 @@
+<title>Form Fields Across Channels</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: one reading column; diagrams get a framed, scrollable panel; options compared as pro/con pairs. */
+:root {
+  --bg: #f6f7f4; --surface: #ffffff; --fg: #1c211d; --muted: #5b655d;
+  --line: #dde2db; --accent: #2f6f4e; --good: #2f6f4e; --bad: #a3462f; --rec-bg: #e7f1ea;
+  --display: "Space Grotesk", system-ui, sans-serif;
+  --body: "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121614; --surface: #1a201c; --fg: #e4e9e5; --muted: #9aa69d;
+  --line: #2c352f; --accent: #7cc49b; --good: #7cc49b; --bad: #e0896f; --rec-bg: #1d2c23; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121614; --surface: #1a201c; --fg: #e4e9e5; --muted: #9aa69d;
+  --line: #2c352f; --accent: #7cc49b; --good: #7cc49b; --bad: #e0896f; --rec-bg: #1d2c23; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 2.5rem 4rem; }
+main { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 2.25rem; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.2; margin: 0; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.1rem; }
+p, ul, ol { margin: 0; max-width: 68ch; }
+li + li { margin-top: .35rem; }
+section { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+code { font-family: var(--mono); font-size: .86em; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3em; }
+.lede { color: var(--muted); }
+.eyebrow { font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; margin: 0; }
+.tag { display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: .05rem .55rem; margin-left: .5rem; vertical-align: middle; }
+.pc { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.pc > div { min-width: 0; }
+.pc h4 { margin: 0 0 .4rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+.pros h4 { color: var(--good); } .cons h4 { color: var(--bad); }
+.pc ul { padding-left: 1.1rem; }
+.rec { background: var(--rec-bg); border-radius: 8px; padding: 1rem 1.2rem; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+th, td { text-align: left; vertical-align: top; padding: .55rem .7rem; border-bottom: 1px solid var(--line); }
+th { font-family: var(--display); font-weight: 600; }
+@media (max-width: 600px) { .pc { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } }
+</style>
+
+<main>
+  <header style="display:flex;flex-direction:column;gap:.6rem">
+    <span class="eyebrow">DSS brainstorm · not a decision</span>
+    <h1>Form fields across channels</h1>
+    <p class="lede">How the DSS asks for a form's fields when the channel can't show a form, such as voice. The example is a PM-KISAN grievance, which needs an OTP. Its farmer fields are <code>enrolmentId</code>, <code>grievance.category.code</code> (pick list), <code>grievance.description</code> (long text), then the OTP (<code>challenge.response.value</code>, secret) after <code>init</code>.</p>
+  </header>
+
+  <section>
+    <h2>Decision 0: the composer does not write the schema</h2>
+    <p>The <code>form</code> block is already the "needs input". <code>FormDefinition</code> holds the fields, their kind, their rules and their PII class, all from the schema pack. An LLM writing the schema could invent or drop fields.</p>
+    <ul>
+      <li><strong>Code</strong> (settlement, form step) says what is missing.</li>
+      <li><strong>The channel rule</strong> says how much to ask this turn.</li>
+      <li><strong>The composer</strong> only words the question.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Decision 1: where the channel handler lives</h2>
+    <p>Three jobs, all run by the orchestrator. The Experience API only delivers.</p>
+<pre class="mermaid diagram">
+flowchart LR
+  subgraph DSS [DSS - orchestrator runs all]
+    I[Intent ∥ Moderation] --> S[Settlement + form step&lt;br/&gt;code: what's missing]
+    S --> P[Channel policy&lt;br/&gt;core/channel, code:&lt;br/&gt;which fields this turn]
+    P --> C[Composer&lt;br/&gt;LLM: words the question&lt;br/&gt;in target_lang]
+    C --> F[Channel shaper&lt;br/&gt;code: SSML, strip markdown,&lt;br/&gt;citations, URLs, attach form block]
+  end
+  F --> X[Experience API / channel&lt;br/&gt;delivers only]
+</pre>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Place</th><th>Pros</th><th>Cons</th></tr></thead>
+        <tbody>
+          <tr><td>Channel rule before composer, shaper after <span class="tag">Recommended</span></td><td>One LLM call. Field order is code, tested at tier 1. Has the session store.</td><td>New stage in the orchestrator.</td></tr>
+          <tr><td>After the composer only</td><td>Composer untouched.</td><td>Must re-read prose, or a second LLM call. Bad for voice latency.</td></tr>
+          <tr><td>Inside the composer</td><td>No new stage.</td><td>Field order lives in a prompt. Hard to test. Composer streams.</td></tr>
+          <tr><td>In the Experience API</td><td>DSS unchanged.</td><td>Every channel builds its own dialog manager.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Decision 2: how answers are collected</h2>
+    <p>The DSS never pauses mid-run. Each turn ends <code>requires_input</code> and saves what it has. The next turn picks up from it.</p>
+  </section>
+
+  <section>
+    <h3>Today on web (baseline)</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant X as Exp API (web)
+  participant D as DSS
+  participant R as Redis
+  participant P as PM-KISAN desk
+  F->>X: "my kisan money didn't come"
+  X->>D: text turn
+  D-->>X: question: new complaint or check old? (settlement: action)
+  F->>X: "new complaint"
+  X->>D: text turn
+  D-->>X: form block {enrolmentId, category, description}
+  F->>X: fills form
+  X->>D: form submission
+  D->>P: init(enrolmentId)
+  P-->>F: OTP by SMS
+  D->>R: save details, awaiting init
+  D-->>X: OTP form (secret field)
+  F->>X: OTP
+  X->>D: form (init context)
+  D->>R: load details
+  D->>P: support(details + OTP)
+  P-->>D: ticketNo
+  D-->>X: "Filed. Ticket 1234"
+</pre>
+  </section>
+
+  <section>
+    <h3>Option A: the channel asks everything, sends the whole form</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant V as Voice bot (Exp API)
+  participant D as DSS
+  participant P as PM-KISAN
+  V->>D: "my kisan money didn't come" (+ "new complaint")
+  D-->>V: form block (schema)
+  loop each field - voice bot's own dialog
+    V->>F: "What is your enrolment ID?"
+    F->>V: answer → bot parses, checks FieldRules
+  end
+  V->>D: form submission (all 3)
+  D->>P: init
+  D-->>V: OTP form
+  V->>F: "Tell me the OTP" → F answers
+  V->>D: OTP form
+  D->>P: support → ticket
+</pre>
+    <div class="pc">
+      <div class="pros"><h4>Pros</h4><ul><li>No DSS change.</li><li>Each answer is fast.</li><li>DSS stays stateless while fields are collected.</li></ul></div>
+      <div class="cons"><h4>Cons</h4><ul><li>Every channel rebuilds parsing, checks, retries and corrections in every language.</li><li>Moderation never sees the answers.</li><li>Behavior differs per channel.</li><li>Provider meaning leaks to the apps, which ADR-0022 rejected.</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <h3>Option B: one question per turn, full pipeline each turn</h3>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant V as Voice
+  participant D as DSS (intent→mod→settle→discovery→composer)
+  participant R as Redis
+  V->>D: "new complaint"
+  D->>R: frame {enrolmentId?, category?, description?}
+  D-->>V: "What is your enrolment ID?"
+  V->>D: "PB 1234 5678"
+  Note over D: full pipeline: intent may read this as a new ask ❌
+  D->>R: fill enrolmentId
+  D-->>V: "What went wrong: payment, Aadhaar, or other?"
+  Note over V,D: repeat per field, then init/OTP as today
+</pre>
+    <div class="pc">
+      <div class="pros"><h4>Pros</h4><ul><li>One brain for every channel.</li><li>Moderation on every answer.</li><li>Digressions work.</li></ul></div>
+      <div class="cons"><h4>Cons</h4><ul><li>2–3 LLM calls per answer: seconds of silence per question.</li><li>Intent misreads bare values.</li><li>Discovery runs again for nothing.</li><li>Highest cost.</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <h3>Option C: one question per turn, form-filling shortcut <span class="tag">Recommended</span></h3>
+<pre class="mermaid diagram">
+flowchart TD
+  T[Voice turn] --> L{Session has open frame?}
+  L -->|no| FULL[Full pipeline as today]
+  FULL -->|form ask| NEW[Create frame from FormDefinition → Redis]
+  L -->|yes| FILL["Moderation ∥ slot extractor&lt;br/&gt;(small LLM call: fill ANY fields this answer has)"]
+  FILL -->|not an answer: cancel / new question| FULL
+  FILL --> V[Check against FieldRules, code]
+  V -->|bad value| ASK
+  V --> M{Missing fields?}
+  NEW --> M
+  M -->|yes| ASK[Channel policy picks next field → composer words it → requires_input]
+  M -->|no| CONF["Read back + confirm&lt;br/&gt;(voice: 'File complaint for ID PB…? yes/no')"]
+  CONF -->|yes| SUB[Build FormSubmission internally → existing form_path]
+  SUB --> INIT[init → OTP sent → ask OTP, keypad hint]
+  INIT --> OTP[OTP turn → support → ticket]
+</pre>
+    <p>One PM-KISAN voice call under option C:</p>
+<pre class="mermaid diagram">
+sequenceDiagram
+  actor F as Farmer
+  participant V as Voice
+  participant D as DSS
+  participant R as Redis
+  participant P as PM-KISAN
+  F->>V: "kisan money stopped, want to complain"
+  V->>D: turn (channel=voice)
+  D->>R: frame {enrolmentId, category, description}
+  D-->>V: "Tell me your PM-Kisan registration number" (requires_input)
+  F->>V: "PB12345678, payment stopped since March"
+  V->>D: turn
+  Note over D: fast path fills enrolmentId + category + description
+  D-->>V: "Filing complaint for PB1234 5678: payment stopped. Shall I go ahead?"
+  F->>V: "yes"
+  V->>D: turn
+  D->>P: init(enrolmentId)
+  P-->>F: SMS OTP
+  D-->>V: "I sent a code to your phone. Type it on the keypad." (hint: dtmf, secret)
+  F->>V: keypad 482913
+  V->>D: form turn (init context)
+  D->>P: support
+  D-->>V: "Done. Your ticket number is 7 7 1 2."
+</pre>
+    <div class="pc">
+      <div class="pros"><h4>Pros</h4><ul><li>One flow for every channel. Web is the same frame, "ask all", form block.</li><li>The shortcut skips intent, discovery and the planner.</li><li>One answer can fill several fields.</li><li>After collecting, the existing submit → <code>init</code> → OTP path runs unchanged.</li><li>Checks stay in one place (FieldRules). Matches #243's slot model.</li></ul></div>
+      <div class="cons"><h4>Cons</h4><ul><li>New code: extractor, frame in Redis, way back to the full pipeline.</li><li>One small LLM call plus moderation per answer.</li><li>The extractor must tell an answer from a new question.</li><li>More PII in Redis across more turns.</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Order of questions</h2>
+    <ul>
+      <li>One field per turn on voice, all on web. Two short fields may go together. Long text goes last, alone.</li>
+      <li>Order: action, then scheme (as #243) → identifiers (enrolment ID, so a bad ID fails early) → pick lists → free text → confirm → only then <code>init</code>, because the OTP clock starts at <code>init</code>.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Problems to settle</h2>
+    <ol>
+      <li><strong>Redis keeps entries 180 s</strong> (ADR-0022). Four questions, a confirm and an OTP will run past that. Refresh the time limit each turn, with an upper limit for the whole flow.</li>
+      <li><strong>History masks values</strong>, so partial answers can't be rebuilt from history. The frame must live in Redis. That reverses "text turns write nothing" and amends ADR-0022.</li>
+      <li><strong>A spoken OTP lands in the speech-to-text transcript and vendor logs.</strong> Secret and credential fields get a keypad hint. Voice never reads them back.</li>
+      <li><strong>Feature phones often can't read an SMS during a call.</strong> May need "call back when you have the code", with a longer time limit. Product question.</li>
+      <li><strong>Spoken digits need cleaning</strong> ("nine eight double seven" → "9877") before the pattern check. In the extractor or in code?</li>
+      <li><strong>Read-back before filing is required on voice.</strong> Speech errors plus an irreversible filing.</li>
+      <li><strong>Cancel or new topic mid-flow.</strong> Drop the frame or keep it? One rule.</li>
+      <li><strong>Moderation per answer.</strong> Cheap in parallel, but does a bare ID need it?</li>
+    </ol>
+  </section>
+
+  <section class="rec">
+    <h3>Recommendation</h3>
+    <p>Decision 1: the orchestrator owns it. Channel rule (code) before the composer, format shaper (code) after it; the composer writes no JSON schema. Decision 2: option C. A form frame in Redis, one question at a time on voice, as many fields as each answer gives. After a read-back, the existing submit → <code>init</code> → OTP path.</p>
+  </section>
+</main>
