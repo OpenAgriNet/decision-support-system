@@ -1046,12 +1046,11 @@ async def test_a_form_needing_init_without_a_kept_session_sends_nothing(
     assert invocation.calls == []
 
 
-def _kisan_filed_on_as_text() -> str:
-    """PM-KISAN's status form with one field moderation reads: a date is not
-    moderated, so the filing date becomes plain text."""
+def _description_unmarked() -> str:
+    """The pack marks the description PII, which moderation skips, so no
+    PM-KISAN field is moderated until the mark is gone."""
     attributes = yaml.safe_load(_GRIEVANCE_YAML)
-    status = attributes["components"]["schemas"]["PMKISANStatus"]["allOf"][1]
-    status["properties"]["case"]["properties"]["filedOn"] = {"type": "string"}
+    del attributes["components"]["schemas"]["Description"]["x-oan-pii"]
     return yaml.safe_dump(attributes)
 
 
@@ -1061,15 +1060,11 @@ async def test_a_refused_complaint_never_sends_init_and_keeps_the_open_flow() ->
         invocation,
         moderation_llm=_FakeModerationLLM(violated="delete-command"),
         policies=[DELETE_COMMAND],
-        attributes_yaml=_kisan_filed_on_as_text(),
+        attributes_yaml=_description_unmarked(),
     )
     _save_waiting(store, "offer-1")
 
-    # Its enrolment id is marked PII; the filing date, typed here as plain
-    # text, is what moderation reads.
-    status_check = _form_turn(_KISAN_LOOKUP, context=_PMKISAN_STATUS, form_id="offer-2")
-
-    events = await _collect(orch, status_check)
+    events = await _collect(orch, _kisan_details_turn("offer-2"))
 
     assert _finished(events).outcome.status is TurnStatus.REJECTED
     assert invocation.calls == []
