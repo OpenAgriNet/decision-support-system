@@ -426,6 +426,18 @@
   before the OTP form. Use a fresh id per test, like `KISANRESEND404A`, or
   restart the mock. Fix if it gets in the way: fail only while that
   complaint's OTP is still waiting.
+- **Better names for the failure rules.** `FailureExit` (in
+  `core/forms/models.py`) is one row of a table: for a failed call of one
+  kind, the status, cause, fixed text and whether the form comes back. "Exit"
+  does not say that. The names built on it need a rename too:
+  `_FIRST_CALL_EXITS` (`core/forms/service.py`), `_INIT_RESPONSE_EXITS`
+  (`core/forms/init_flow.py`), `exit_with_form_back`, `exit_with_text_only`,
+  `INTERNAL_ERROR_EXIT`, `_end_from_exit`, and the `failure_exit` and
+  `exit_for_failure` parameters. Ideas so far: `FailureHandling` (free, like
+  `ValueHandling`), `FailureProfile`, `FailureRule`. Avoid `FailureMode` (that
+  is what `ProviderFailureKind` is, and `FailMode` exists), `FailurePolicy`
+  (clashes with tenant policies) and `FailureOutcome` (close to
+  `TurnOutcome`).
 
 ## Stubs pending real implementations
 
