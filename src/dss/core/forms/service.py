@@ -37,6 +37,7 @@ from dss.core.forms.models import (
     FormRecords,
     FormSubmission,
     JsonScalar,
+    MaskedReply,
     MaskedSubmission,
     PiiClass,
     TextChoice,
@@ -47,7 +48,7 @@ from dss.core.forms.registry import FormLookup, FormRegistry
 from dss.core.intent.models import Ask
 from dss.core.planner.models import Failure
 from dss.core.provider_discovery.models import DiscoveryResult, ProviderCapability
-from dss.core.redaction.visibility import Visibility
+from dss.core.redaction.visibility import TAG, Visibility
 from dss.core.schema_packs.models import SchemaPackFiles, SchemaPackSkipped
 from dss.core.schema_packs.service import PACK_DEFECTS, is_api_pack
 from dss.core.shared.models import (
@@ -209,13 +210,30 @@ def _read_leaf(
     context = FormContext(
         scheme=_scheme_of(leaf, document), category=category, action=action
     )
-    return ActionSchema(context=context, must_send=must_send, jsonld=jsonld)
+    return ActionSchema(
+        context=context,
+        must_send=must_send,
+        marked_reply_paths=_marked_reply_paths(leaf, document),
+        jsonld=jsonld,
+    )
 
 
 def _must_send_paths(leaf: dict) -> list[str]:
-    paths = leaf["x-oan-fields"]["mustSend"]
+    return _field_list(leaf["x-oan-fields"]["mustSend"], "mustSend")
+
+
+def _marked_reply_paths(leaf: dict, document: dict) -> tuple[str, ...]:
+    comes_back = _field_list(leaf["x-oan-fields"].get("comesBack", []), "comesBack")
+    return tuple(
+        path
+        for path in comes_back
+        if _PII_MARK in (_definition_at(leaf, path, document) or {})
+    )
+
+
+def _field_list(paths: object, key: str) -> list[str]:
     if not isinstance(paths, list):
-        raise TypeError(f"mustSend must be a list, got {type(paths).__name__}")
+        raise TypeError(f"{key} must be a list, got {type(paths).__name__}")
     return paths
 
 
@@ -432,9 +450,42 @@ def mask_pii_fields(valid: ValidSubmission) -> MaskedSubmission:
         submission=valid.model_copy(update={"values": {**valid.values, **tags}}),
         visibility=Visibility(
             values={tag: valid.values[name] for name, tag in tags.items()},
-            never_concealed=credentials,
+            credentials=credentials,
         ),
     )
+
+
+def mask_reply_pii(
+    attributes: Mapping[str, object], *, marked_paths: tuple[str, ...], action: str
+) -> MaskedReply:
+    """``attributes`` with each marked value swapped for a tag. Run after
+    concealing: a value the farmer typed comes back already a tag, and keeps it."""
+
+    values = {
+        path: value
+        for path in marked_paths
+        if _is_maskable(value := _value_at(attributes, path))
+    }
+    tags = {
+        path: _tag_for("reply", action, path, position)
+        for position, path in enumerate(marked_paths, start=1)
+        if path in values
+    }
+    masked = copy.deepcopy(dict(attributes))
+    for path, tag in tags.items():
+        _set_at(masked, path, tag)
+    return MaskedReply(
+        attributes=masked,
+        visibility=Visibility(
+            values={tag: str(values[path]) for path, tag in tags.items()}
+        ),
+    )
+
+
+def _is_maskable(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value) and TAG.fullmatch(value) is None
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 _CAMEL_BREAK = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -442,12 +493,16 @@ _NOT_TAG_CHARACTER = re.compile(r"[^a-z0-9]+")
 
 
 def _pii_tag_for(context: FormContext, field_name: str, position: int) -> str:
-    # Named after the form's action and the field, so a log shows which field
-    # a tag hides, and a details form and its init form never share one.
+    return _tag_for("form", context.action, field_name, position)
+
+
+def _tag_for(source: str, action: str, field_name: str, position: int) -> str:
+    # Named after the action and the field, so a log shows which field a tag
+    # hides, and two forms or a form and a reply never share one.
     # Numbered by the field's place, so two names that read alike still differ.
     words = _CAMEL_BREAK.sub("_", field_name).lower()
     name = _NOT_TAG_CHARACTER.sub("_", words).strip("_")
-    return f"«form_{context.action}_{name}_{position}»"
+    return f"«{source}_{action}_{name}_{position}»"
 
 
 # What the audit record and the trace hold in place of a farmer's value.
@@ -776,7 +831,7 @@ def candidates_for_scheme(
     return tuple(
         candidate
         for candidate in candidates
-        if _advertised_at(candidate, _SCHEME_PATH) == scheme_code
+        if _value_at(candidate.advertised, _SCHEME_PATH) == scheme_code
     )
 
 
@@ -790,8 +845,8 @@ def discovery_for_scheme(
     )
 
 
-def _advertised_at(candidate: ProviderCapability, path: str) -> object:
-    node: object = candidate.advertised
+def _value_at(body: Mapping[str, object], path: str) -> object:
+    node: object = body
     for segment in path.split("."):
         if not isinstance(node, Mapping):
             return None
