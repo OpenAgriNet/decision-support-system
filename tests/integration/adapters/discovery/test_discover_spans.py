@@ -15,7 +15,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import (
     InMemoryLogRecordExporter,
     SimpleLogRecordProcessor,
@@ -84,9 +83,7 @@ async def test_both_log_lines_for_one_call_carry_the_same_span(spans) -> None:
         return httpx.Response(503, json={"error": "simulated"})
 
     exported = InMemoryLogRecordExporter()
-    provider = LoggerProvider()
-    provider.add_log_record_processor(SimpleLogRecordProcessor(exported))
-    configure_logs(logger_provider=provider)
+    configure_logs(record_processor=SimpleLogRecordProcessor(exported))
     dss_logger = logging.getLogger("dss")
     level_before = dss_logger.level
     dss_logger.setLevel(logging.INFO)

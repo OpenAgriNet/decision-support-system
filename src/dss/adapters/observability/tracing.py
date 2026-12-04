@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 
 from opentelemetry.sdk.trace import SpanProcessor
 
+from dss.adapters.observability.concealment import ConcealingSpanProcessor
 from dss.adapters.observability.logs import configure_logs, reset_logs
 from dss.adapters.observability.metrics import (
     configure_metrics,
@@ -40,6 +41,7 @@ from dss.adapters.observability.metrics import (
     record_turn,
     reset_metrics,
 )
+from dss.observability.concealment import turn_concealment
 from dss.observability.log_fields import current_turn_ids
 from dss.observability.trace_log import set_stage_span_opener
 from dss.observability.turn_usage import begin_turn_usage, current_turn_usage
@@ -233,11 +235,11 @@ def configure_telemetry(
     # key matches a sensitive-name pattern, and `langfuse.session.id` matches on
     # "session" — the id arrived at Langfuse as the literal string
     # "[Scrubbed due to 'session']", so filtering by session found nothing.
+    # It matches names, not values, so it could not hide a farmer's own values
+    # anyway; `ConcealingSpanProcessor` does that.
     #
-    # Turning it off is consistent with the rest of this deployment rather than
-    # a new exposure: `include_content` already puts the query and the answer in
-    # the span, so a scrubber over the id attributes was protecting nothing that
-    # was not already there.
+    # The exporter is ours, not logfire's: every processor gets the same span,
+    # so only one that wraps the exporter can change what it sends.
     #
     # The session processor goes in through logfire, not onto the global
     # provider afterwards. Logfire's provider is its own proxy, not an SDK
@@ -249,14 +251,17 @@ def configure_telemetry(
     # onto every span by default, and a caller's `baggage` header reaches the
     # request context. A caller could then set `langfuse.user.id`, the session
     # or the trace name on our spans. Those are ours to set.
-    logfire.configure(
-        send_to_logfire=False,
-        console=False,
-        scrubbing=False,
-        add_baggage_to_attributes=False,
-        metrics=logfire.MetricsOptions(views=_metric_views()),
-        additional_span_processors=[TurnIdSpanProcessor()],
-    )
+    # Read before the override below hides the deployer's choice.
+    span_exporters = _concealing_span_exporter()
+    with _logfire_exports_nothing():
+        logfire.configure(
+            send_to_logfire=False,
+            console=False,
+            scrubbing=False,
+            add_baggage_to_attributes=False,
+            metrics=logfire.MetricsOptions(views=_metric_views()),
+            additional_span_processors=[TurnIdSpanProcessor(), *span_exporters],
+        )
     Agent.instrument_all(settings)
 
     # Here rather than in `create_app` so stage spans cannot be on while the
@@ -276,6 +281,39 @@ def configure_telemetry(
     configure_logs()
 
     logger.info("telemetry on, exporting to %s", endpoint)
+
+
+# Logfire adds its own OTLP exporters only for these values; so do we.
+_EXPORTS_OTLP = frozenset({"", "otlp"})
+_LOGFIRE_EXPORTERS = ("OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER")
+
+
+def _concealing_span_exporter() -> list[SpanProcessor]:
+    """Ours in place of logfire's, unless the deployer turned traces off."""
+
+    if os.environ.get("OTEL_TRACES_EXPORTER", "") not in _EXPORTS_OTLP:
+        return []
+
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    return [ConcealingSpanProcessor(BatchSpanProcessor(OTLPSpanExporter()))]
+
+
+@contextmanager
+def _logfire_exports_nothing() -> Iterator[None]:
+    """Only for the `configure` call: the exporters are built in it."""
+
+    before = {name: os.environ.get(name) for name in _LOGFIRE_EXPORTERS}
+    os.environ.update(dict.fromkeys(_LOGFIRE_EXPORTERS, "none"))
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 @contextmanager
@@ -540,6 +578,18 @@ def turn_span(
     place they most need to appear.
     """
 
+    # A turn outside a request (a worker, a benchmark) holds its own values.
+    with (
+        turn_concealment(),
+        _turn_root_span(trace_id, message_id, session_id) as recorder,
+    ):
+        yield recorder
+
+
+@contextmanager
+def _turn_root_span(
+    trace_id: str, message_id: str, session_id: str
+) -> Iterator[TurnRecorder]:
     with open_span(
         "dss.turn",
         attributes={

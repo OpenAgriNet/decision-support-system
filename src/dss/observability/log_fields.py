@@ -12,6 +12,8 @@ import logging
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 
+from dss.observability.concealment import conceal_for_telemetry
+
 
 @dataclass(frozen=True)
 class TurnIds:
@@ -103,7 +105,8 @@ _STANDARD_ATTRIBUTES = frozenset(
 
 
 class KeyValueFormatter(logging.Formatter):
-    """The message, then each field as `key=value`, so a local grep still works."""
+    """The message, then each field as `key=value`, so a local grep still works.
+    The turn's personal values are hidden, as in every exported record."""
 
     def format(self, record: logging.LogRecord) -> str:
         fields = " ".join(
@@ -119,7 +122,19 @@ class KeyValueFormatter(logging.Formatter):
         # After the fields, so a grep for an id finds the error's first line.
         if record.exc_info:
             line = f"{line}\n{self.formatException(record.exc_info)}"
-        return line
+        return conceal_for_telemetry(line)
+
+
+class ConcealingFormatter(logging.Formatter):
+    """Another library's formatter, with the turn's values hidden: uvicorn
+    prints a crash's traceback itself, past the `dss` handler."""
+
+    def __init__(self, inner: logging.Formatter) -> None:
+        super().__init__()
+        self._inner = inner
+
+    def format(self, record: logging.LogRecord) -> str:
+        return conceal_for_telemetry(self._inner.format(record))
 
 
 def _as_text(value: object) -> str:

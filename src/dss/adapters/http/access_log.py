@@ -17,6 +17,7 @@ from typing import Any
 import anyio
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from dss.observability.concealment import watch_turn_concealment
 from dss.observability.log_fields import watch_request_turn_ids
 
 logger = logging.getLogger("dss.http")
@@ -40,6 +41,8 @@ class AccessLogMiddleware:
             return
 
         request_turn_ids = watch_request_turn_ids()
+        # Here, so a crash logged below still hides what the turn held.
+        watch_turn_concealment()
         start = time.monotonic()
         status_code = _UNHANDLED_STATUS
 

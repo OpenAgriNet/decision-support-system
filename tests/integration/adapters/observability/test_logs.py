@@ -2,7 +2,7 @@
 
 - Log lines carry span ids, so Grafana can show them next to their span.
 - DEBUG lines hold farmers' words, so they must never be exported (ADR-0014).
-- Each test passes its own `LoggerProvider`: the global one can be set once.
+- Each test passes its own record processor: the global provider can be set once.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from collections.abc import Iterator
 from contextvars import Context
 
 import pytest
-from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import (
     InMemoryLogRecordExporter,
     SimpleLogRecordProcessor,
@@ -21,6 +20,7 @@ from opentelemetry.sdk.trace import TracerProvider
 
 from dss.adapters.observability.logs import (
     _DSS_LOGGER,
+    _MARKER,
     SpanIdsFilter,
     configure_logs,
     reset_logs,
@@ -42,9 +42,7 @@ def dss_logger_at_info() -> Iterator[None]:
 @pytest.fixture
 def exporter() -> Iterator[InMemoryLogRecordExporter]:
     exporter = InMemoryLogRecordExporter()
-    provider = LoggerProvider()
-    provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
-    configure_logs(logger_provider=provider)
+    configure_logs(record_processor=SimpleLogRecordProcessor(exporter))
     yield exporter
     reset_logs()
 
@@ -106,14 +104,12 @@ def test_reset_detaches_the_handler(exporter: InMemoryLogRecordExporter) -> None
 def test_configure_twice_attaches_one_handler() -> None:
     # `create_app` can run twice in one process. Two handlers would double
     # every line, which looks like double traffic, not a bug.
-    provider = LoggerProvider()
     exporter = InMemoryLogRecordExporter()
-    provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
-    configure_logs(logger_provider=provider)
-    configure_logs(logger_provider=provider)
+    configure_logs(record_processor=SimpleLogRecordProcessor(exporter))
+    configure_logs(record_processor=SimpleLogRecordProcessor(exporter))
     try:
-        logging.getLogger("dss.trace").info("component=intent event=exit status=ok")
-        assert len(exporter.get_finished_logs()) == 1
+        handlers = logging.getLogger(_DSS_LOGGER).handlers
+        assert len([h for h in handlers if getattr(h, _MARKER, False)]) == 1
     finally:
         reset_logs()
 
@@ -122,10 +118,8 @@ def test_telemetry_off_leaves_no_handler(monkeypatch: pytest.MonkeyPatch) -> Non
     # Local runs have no endpoint. Nothing from an earlier boot may linger.
     from dss.adapters.observability.tracing import configure_telemetry
 
-    provider = LoggerProvider()
     exporter = InMemoryLogRecordExporter()
-    provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
-    configure_logs(logger_provider=provider)
+    configure_logs(record_processor=SimpleLogRecordProcessor(exporter))
 
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     configure_telemetry()

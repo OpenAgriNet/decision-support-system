@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 
 import anyio
@@ -11,9 +12,13 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from dss.adapters.http.access_log import AccessLogMiddleware
-from dss.observability.log_fields import bind_turn_ids
+from dss.core.redaction.visibility import Visibility
+from dss.observability.concealment import hold_for_telemetry
+from dss.observability.log_fields import KeyValueFormatter, bind_turn_ids
 
 LOGGER = "dss.http"
+OTP = "4821"
+HOLDS_OTP = Visibility(values={"«otp_1»": OTP}, credentials=frozenset({"«otp_1»"}))
 
 
 def _bind_turn() -> None:
@@ -28,6 +33,10 @@ def _bind_turn() -> None:
 async def _streamed_turn():
     _bind_turn()
     yield b"data: done\n\n"
+
+
+async def _hold_otp() -> None:
+    hold_for_telemetry(HOLDS_OTP)
 
 
 def _app() -> FastAPI:
@@ -52,6 +61,13 @@ def _app() -> FastAPI:
     @app.get("/boom")
     async def boom() -> dict:
         raise RuntimeError("broken")
+
+    @app.post("/v1/otp")
+    async def otp() -> dict:
+        # In a child task, as a streamed turn holds its values.
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(_hold_otp)
+        raise ValueError(f"input_value='{OTP}'")
 
     app.add_middleware(AccessLogMiddleware)
     return app
@@ -151,3 +167,18 @@ async def test_an_interrupt_is_not_logged_as_a_client_that_left(caplog):
         await middleware(scope, None, None)
 
     assert _access_lines(caplog) == []
+
+
+def test_a_crash_quoting_a_held_value_prints_its_tag(client):
+    # Formatted as stderr does, while the request's context is still current.
+    printed = io.StringIO()
+    handler = logging.StreamHandler(printed)
+    handler.setFormatter(KeyValueFormatter("%(message)s"))
+    logging.getLogger(LOGGER).addHandler(handler)
+    try:
+        client.post("/v1/otp")
+    finally:
+        logging.getLogger(LOGGER).removeHandler(handler)
+
+    assert "«otp_1»" in printed.getvalue()
+    assert OTP not in printed.getvalue()

@@ -23,7 +23,11 @@ from dss.adapters.observability.logs import SpanIdsFilter
 from dss.adapters.observability.tracing import configure_telemetry, tracing_enabled
 from dss.config.settings import Settings
 from dss.entrypoint.composition import build_runner_with_lifecycle
-from dss.observability.log_fields import KeyValueFormatter, TurnFilter
+from dss.observability.log_fields import (
+    ConcealingFormatter,
+    KeyValueFormatter,
+    TurnFilter,
+)
 from dss.ports.turn import TurnRunner
 
 TITLE = "Decision Support System"
@@ -145,6 +149,18 @@ def _configure_logging() -> None:
         handler._dss_handler = True  # type: ignore[attr-defined]
         dss_logger.addHandler(handler)
     dss_logger.propagate = False
+    _conceal_uvicorn_lines()
+
+
+def _conceal_uvicorn_lines() -> None:
+    """uvicorn configures its handlers before it calls this factory."""
+
+    for name in ("uvicorn", "uvicorn.error"):
+        for handler in logging.getLogger(name).handlers:
+            if not isinstance(handler.formatter, ConcealingFormatter):
+                handler.setFormatter(
+                    ConcealingFormatter(handler.formatter or logging.Formatter())
+                )
 
 
 def create_app() -> FastAPI:
