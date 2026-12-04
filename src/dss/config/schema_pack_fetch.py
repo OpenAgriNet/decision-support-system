@@ -12,13 +12,14 @@ run before `uv sync` — so it must not need a third-party package.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import tempfile
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
+
+from dss.config.settings import SchemaPackSettings
 
 _REPO = "OpenAgriNet/network-specs"
 _PAGES_HOST = "https://openagrinet.github.io"
@@ -31,16 +32,6 @@ _VERSION = "v0.1"
 # The branch the published site is built from. Pages cannot list a
 # directory, so the Contents API lists the examples on this branch instead.
 _PUBLISHED_BRANCH = "main"
-
-# Where the packs go. Anchored to this file, not the working directory: the
-# service is started with `uvicorn --factory` from wherever the operator
-# happens to be, and a relative default would resolve against that.
-#
-# `parents[3]` is the repo root from `src/dss/config/`. That holds for a source
-# checkout, which is what the default is for. An installed wheel puts this
-# module under `site-packages`, where there is no repo root and no
-# `var/` — a deployment sets DSS_SCHEMA_PACK_DIR to a mounted path instead.
-DEFAULT_PACK_DIR = Path(__file__).parents[3] / "var" / "schema-packs"
 
 # The packs the DSS reads.
 #
@@ -170,7 +161,7 @@ def _example_names(pack: str, *, api_host: str) -> tuple[str, ...]:
 
 def _api_headers() -> Mapping[str, str]:
     # Unauthenticated Contents API calls are capped at 60 an hour.
-    token = os.environ.get("GITHUB_TOKEN")
+    token = SchemaPackSettings().github_token
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 

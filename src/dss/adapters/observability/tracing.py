@@ -41,6 +41,8 @@ from dss.adapters.observability.metrics import (
     record_turn,
     reset_metrics,
 )
+from dss.config.environment import Observability
+from dss.config.settings import ObservabilitySettings
 from dss.observability.concealment import turn_concealment
 from dss.observability.log_fields import current_turn_ids
 from dss.observability.trace_log import set_stage_span_opener
@@ -53,18 +55,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_ENDPOINT = "OTEL_EXPORTER_OTLP_ENDPOINT"
-_INCLUDE_CONTENT = "DSS_TRACE_INCLUDE_MESSAGE_CONTENT"
-
 
 def tracing_enabled() -> bool:
     """Whether an OTLP destination is configured."""
 
-    return bool(os.environ.get(_ENDPOINT))
+    return ObservabilitySettings().is_tracing_enabled
 
 
 def _include_content() -> bool:
-    return os.environ.get(_INCLUDE_CONTENT, "") == "true"
+    return ObservabilitySettings().should_include_message_content
 
 
 def instrumentation_settings(
@@ -181,7 +180,8 @@ def configure_telemetry(
     discards metrics.
     """
 
-    if not tracing_enabled():
+    environment = ObservabilitySettings()
+    if not environment.is_tracing_enabled:
         set_stage_span_opener(None)
         set_model_names()
         reset_metrics()
@@ -201,7 +201,7 @@ def configure_telemetry(
         }
     )
 
-    endpoint = os.environ[_ENDPOINT]
+    endpoint = environment.otlp_endpoint
     if not endpoint.startswith(("http://", "https://")):
         # Without a scheme the exporter fails once per batch, forever, with
         # `No connection adapters were found` — a line about the URL rather
@@ -211,7 +211,7 @@ def configure_telemetry(
             "%s is %r, which has no scheme. Exports will fail with 'No "
             "connection adapters were found'. Prefix it with http:// or "
             "https:// — and note the OTLP/HTTP port is 4318, not 4317.",
-            _ENDPOINT,
+            Observability.OTEL_EXPORTER_OTLP_ENDPOINT,
             endpoint,
         )
 
@@ -221,7 +221,7 @@ def configure_telemetry(
             "%s is on: spans will carry the farmer's query and the composed "
             "answer verbatim. DSS_ARCHITECTURE.md §6.1 does not permit that "
             "in a deployment — use it locally and turn it off.",
-            _INCLUDE_CONTENT,
+            Observability.DSS_TRACE_INCLUDE_MESSAGE_CONTENT,
         )
 
     import logfire
@@ -252,7 +252,7 @@ def configure_telemetry(
     # request context. A caller could then set `langfuse.user.id`, the session
     # or the trace name on our spans. Those are ours to set.
     # Read before the override below hides the deployer's choice.
-    span_exporters = _concealing_span_exporter()
+    span_exporters = _concealing_span_exporter(environment.traces_exporter)
     with _logfire_exports_nothing():
         logfire.configure(
             send_to_logfire=False,
@@ -285,13 +285,16 @@ def configure_telemetry(
 
 # Logfire adds its own OTLP exporters only for these values; so do we.
 _EXPORTS_OTLP = frozenset({"", "otlp"})
-_LOGFIRE_EXPORTERS = ("OTEL_TRACES_EXPORTER", "OTEL_LOGS_EXPORTER")
+_LOGFIRE_EXPORTERS = (
+    Observability.OTEL_TRACES_EXPORTER,
+    Observability.OTEL_LOGS_EXPORTER,
+)
 
 
-def _concealing_span_exporter() -> list[SpanProcessor]:
+def _concealing_span_exporter(traces_exporter: str) -> list[SpanProcessor]:
     """Ours in place of logfire's, unless the deployer turned traces off."""
 
-    if os.environ.get("OTEL_TRACES_EXPORTER", "") not in _EXPORTS_OTLP:
+    if traces_exporter not in _EXPORTS_OTLP:
         return []
 
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter

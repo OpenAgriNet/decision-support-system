@@ -21,7 +21,8 @@ from dss.adapters.http.v1 import schema
 from dss.adapters.http.v1.router import turn_router
 from dss.adapters.observability.logs import SpanIdsFilter
 from dss.adapters.observability.tracing import configure_telemetry, tracing_enabled
-from dss.config.settings import Settings
+from dss.config.environment import Observability
+from dss.config.settings import ObservabilitySettings, Settings
 from dss.entrypoint.composition import build_runner_with_lifecycle
 from dss.observability.log_fields import (
     ConcealingFormatter,
@@ -97,7 +98,7 @@ def _instrument_http(app: FastAPI, *, meter_provider=None) -> None:  # noqa: ANN
     # dashboard built on the documented name would find nothing. Set here
     # rather than in the environment so a local run and a deployment publish
     # the same names.
-    os.environ.setdefault("OTEL_SEMCONV_STABILITY_OPT_IN", "http")
+    os.environ.setdefault(Observability.OTEL_SEMCONV_STABILITY_OPT_IN, "http")
 
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from opentelemetry.trace import NoOpTracerProvider
@@ -136,7 +137,7 @@ def _configure_logging() -> None:
     is called more than once (tests, reload).
     """
 
-    level = os.environ.get("DSS_LOG_LEVEL", "INFO").upper()
+    level = ObservabilitySettings().log_level.upper()
     dss_logger = logging.getLogger("dss")
     dss_logger.setLevel(level)
     if not any(getattr(h, "_dss_handler", False) for h in dss_logger.handlers):

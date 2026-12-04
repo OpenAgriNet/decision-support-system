@@ -17,11 +17,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from dss.config.schema_pack_fetch import (
-    DEFAULT_PACK_DIR,
-    SchemaPackFetchFailedError,
-    fetch_packs,
-)
+from dss.config.schema_pack_fetch import SchemaPackFetchFailedError, fetch_packs
+from dss.config.settings import DEFAULT_PACK_DIR
 
 
 def main(argv: list[str] | None = None) -> None:
