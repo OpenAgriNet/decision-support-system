@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dss.core.channel.models import ClarificationText, ComposedAnswer
 from dss.core.provider_discovery.models import ProviderCapability
-from dss.core.redaction.visibility import Visibility
+from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.shared.models import (
     Cause,
     MessageReference,
@@ -156,6 +156,8 @@ class ActionSchema(BaseModel):
 
     context: FormContext
     must_send: tuple[ActionField, ...]
+    # The `comesBack` paths the pack marks personal, hidden from the model.
+    marked_reply_paths: tuple[str, ...] = ()
     # The pack's `x-jsonld`: the `@context` and `@type` every call carries.
     jsonld: Mapping[str, str] = {}
 
@@ -355,19 +357,15 @@ class FailureExit:
     hands_form_back: bool
 
 
-@dataclass(frozen=True)
-class MaskedSubmission:
-    submission: ValidSubmission  # every PII field's value swapped for its tag
-    visibility: Visibility  # tag → real value
-
-
 class ActionReply(BaseModel):
     """What the provider sent back for one call: the attributes the pack
-    lists under `comesBack`, concealed like any provider text."""
+    lists under `comesBack`, concealed like any provider text, and the fields
+    the pack marks swapped for the tags ``visibility`` holds."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
 
     attributes: Mapping[str, object]
+    visibility: Visibility = NOTHING_HELD
 
 
 class FormReference(MessageReference):

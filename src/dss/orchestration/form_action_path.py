@@ -30,6 +30,7 @@ from dss.core.forms.init_flow import (
     find_waiting_flow,
     offers_action,
 )
+from dss.core.forms.masking import mask_pii_fields
 from dss.core.forms.models import (
     FlowEnding,
     FormAction,
@@ -37,11 +38,11 @@ from dss.core.forms.models import (
     FormContext,
 )
 from dss.core.forms.registry import FormLookup
-from dss.core.forms.service import mask_pii_fields
 from dss.core.intent.models import Ask
 from dss.core.planner.models import Failure
 from dss.core.redaction.visibility import Visibility
 from dss.core.shared.models import TurnContext, TurnEvent, TurnFinished, UserTurn
+from dss.observability.concealment import hold_for_telemetry
 from dss.orchestration.form_turn import (
     FormTurn,
     FormTurnCloser,
@@ -147,6 +148,7 @@ class FormActionPath:
     ) -> TurnFinished:
         # The saved details are kept as typed: masked here, so traces see tags.
         details = mask_pii_fields(flow.details)
+        hold_for_telemetry(details.visibility)
         init_reply = await send_init(
             action_turn,
             details.submission.values,

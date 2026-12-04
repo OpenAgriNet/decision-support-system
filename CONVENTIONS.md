@@ -46,6 +46,11 @@ HINDI_CHAT_ENABLED=false
 MCP_TOOL_TIMEOUT_SECONDS=10
 ```
 
+Read every variable through `src/dss/config/settings.py`, never `os.environ`.
+- `DSS_*` knobs are fields on `Settings`, which also reads `.env`.
+- Any other name the DSS reads or sets is a constant in `config/environment.py`, grouped by use (`Observability.OTEL_TRACES_EXPORTER`).
+- Those are read by a small settings class per group, from the process environment only, because the SDKs that read them (OpenTelemetry, logfire) ignore `.env`.
+
 ### Repository naming
 kebab-case, specific to the capability. No `oan-`/`dpg-` prefix — decided against prefixing.
 Examples: `decision-support-system`, `knowledge-ingestion-and-retrieval`.

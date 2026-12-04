@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 import pytest
 
+from dss.core.forms.masking import ReplyMarks, mask_pii_fields
 from dss.core.forms.models import (
     FieldDefinition,
     FieldKind,
@@ -14,7 +15,7 @@ from dss.core.forms.models import (
     PiiClass,
     ValidSubmission,
 )
-from dss.core.forms.service import mask_pii_fields, validate_submission
+from dss.core.forms.service import validate_submission
 from tests.support.grievance_pack import (
     PMFBY_STATUS,
     PMFBY_SUPPORT,
@@ -86,12 +87,16 @@ def test_the_init_response_is_masked() -> None:
     }
 
 
-def test_the_init_response_is_revealed_but_never_searched_for_in_a_reply() -> None:
+def test_the_init_response_is_revealed_and_hidden_only_where_it_stands_alone() -> None:
     masked = mask_pii_fields(_valid(PMKISAN_INIT, {"challenge.response.value": "2026"}))
+    tag = masked.submission.values["challenge.response.value"]
 
-    reply = {"case": {"filedOn": "2026-11-02"}, "year": 2026, "note": "2026"}
+    reply = {"case": {"filedOn": "2026-11-02"}, "note": "OTP 2026 is wrong"}
 
-    assert masked.visibility.conceal_body(reply) == reply
+    assert masked.visibility.conceal_body(reply) == {
+        "case": {"filedOn": "2026-11-02"},
+        "note": f"OTP {tag} is wrong",
+    }
     revealed = masked.visibility.reveal(masked.submission.values)
     assert revealed == {"challenge.response.value": "2026"}
 
@@ -158,3 +163,41 @@ def test_the_grievance_pack_marks_these_fields(
     assert {
         field.name for field in form.fields if field.pii_class is not None
     } == marked
+
+
+MARKED_REPLY = ("enrolmentId", "grievance.description", "case.reply")
+
+
+def test_marked_reply_fields_become_tags_the_answer_can_reveal() -> None:
+    reply = {
+        "enrolmentId": "MH1234567890",
+        "grievance": {"description": "crop lost to rain"},
+        "case": {"reply": "claim approved", "ticketNo": "T-9"},
+    }
+
+    masked = ReplyMarks(action="status", paths=MARKED_REPLY).mask(reply)
+
+    assert masked.attributes == {
+        "enrolmentId": "«reply_status_enrolment_id_1»",
+        "grievance": {"description": "«reply_status_grievance_description_2»"},
+        "case": {"reply": "«reply_status_case_reply_3»", "ticketNo": "T-9"},
+    }
+    assert masked.visibility.reveal(masked.attributes) == reply
+
+
+def test_a_reply_value_already_a_tag_keeps_its_tag() -> None:
+    reply = {"enrolmentId": "«form_support_enrolment_id_2»", "case": {}}
+
+    masked = ReplyMarks(action="status", paths=MARKED_REPLY).mask(reply)
+
+    assert masked.attributes == reply
+    assert masked.visibility.values == {}
+
+
+def test_two_actions_never_share_a_reply_tag() -> None:
+    reply = {"enrolmentId": "MH1234567890"}
+
+    init = ReplyMarks(action="init", paths=MARKED_REPLY).mask(reply)
+    status = ReplyMarks(action="status", paths=MARKED_REPLY).mask(reply)
+
+    assert init.attributes != status.attributes

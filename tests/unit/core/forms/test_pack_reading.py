@@ -237,3 +237,18 @@ def test_a_pack_that_names_no_jsonld_type_is_refused() -> None:
 
     with pytest.raises(ValueError, match="x-jsonld"):
         parse_api_pack(build_grievance_pack(yaml.safe_dump(attributes)))
+
+
+@pytest.mark.parametrize(
+    ("context", "marked"),
+    [
+        (PMFBY_STATUS, ("enrolmentId", "grievance.description", "case.reply")),
+        (PMFBY_SUPPORT, ("enrolmentId", "grievance.description")),
+    ],
+)
+def test_the_marked_fields_a_reply_brings_back_are_read_from_the_pack(
+    context: FormContext, marked: tuple[str, ...]
+) -> None:
+    schema = find_action_schema(context)
+
+    assert schema.marked_reply_paths == marked

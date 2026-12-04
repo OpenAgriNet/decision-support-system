@@ -7,10 +7,11 @@ assembled by the caller; this module only wraps them in the network envelope.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -18,6 +19,7 @@ import httpx
 from pydantic import ValidationError
 
 from dss.adapters.http_client import HttpClient, RetryPredicate
+from dss.adapters.invocation.action_reply import ActionReplyReader
 from dss.adapters.invocation.failures import kind_of, reason_of, was_not_taken_in
 from dss.adapters.invocation.replies import (
     read_commitment_attributes,
@@ -28,6 +30,7 @@ from dss.adapters.network import SelectContext
 from dss.adapters.network.models import InitContext, StatusContext, SupportContext
 from dss.adapters.network_common import classify_status_code
 from dss.adapters.observability.tracing import open_span
+from dss.core.forms.masking import NO_REPLY_MARKS, ReplyMarks
 from dss.core.forms.models import ActionReply
 from dss.core.provider_discovery.models import (
     DiscoveredAnswer,
@@ -60,6 +63,7 @@ __all__ = [
     "build_support_request",
 ]
 
+# What a reply that cannot be read raises, whichever step fails.
 _MALFORMED_RESPONSE = (json.JSONDecodeError, UnicodeDecodeError, ValidationError)
 
 _DEFAULT_STATUS_DESCRIPTOR = {"code": "DRAFT", "name": "Draft"}
@@ -304,6 +308,7 @@ class HttpCapabilityInvocation:
                     request_body,
                     capability=capability,
                     visibility=visibility,
+                    reply_body_to_log=lambda reply: visibility.conceal(reply.text),
                     retries=self._retries,
                     # Select never reads `Retry-After`, so it retries a 429 that
                     # names one.
@@ -333,6 +338,7 @@ class HttpCapabilityInvocation:
         transaction_id: str,
         *,
         visibility: Visibility = NOTHING_HELD,
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         with _record_provider_call("dss.init", capability):
             request_body = build_init_request(
@@ -345,6 +351,11 @@ class HttpCapabilityInvocation:
                 transaction_id=transaction_id,
                 timestamp=_now(),
             )
+            reply_reader = ActionReplyReader(
+                read_attributes=read_commitment_attributes,
+                visibility=visibility,
+                reply_marks=reply_marks,
+            )
             # Never retried: each try can text the farmer a new OTP.
             try:
                 response = await self._post(
@@ -352,18 +363,16 @@ class HttpCapabilityInvocation:
                     request_body,
                     capability=capability,
                     visibility=visibility,
+                    reply_body_to_log=partial(_tagged_reply_body, reply_reader),
                 )
             except httpx.HTTPError as error:
                 raise _as_call_error(
                     "init", capability, error, visibility=visibility
                 ) from error
             try:
-                attributes_back = read_commitment_attributes(
-                    visibility.conceal_body(response.json())
-                )
+                return reply_reader.read(response)
             except _MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("init", capability) from exc
-            return ActionReply(attributes=attributes_back)
 
     async def support(
         self,
@@ -372,6 +381,7 @@ class HttpCapabilityInvocation:
         transaction_id: str,
         *,
         visibility: Visibility = NOTHING_HELD,
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         """The path is the Beckn convention; the pack's README never names it."""
 
@@ -387,12 +397,18 @@ class HttpCapabilityInvocation:
                 transaction_id=transaction_id,
                 timestamp=_now(),
             )
+            reply_reader = ActionReplyReader(
+                read_attributes=read_support_channel,
+                visibility=visibility,
+                reply_marks=reply_marks,
+            )
             try:
                 response = await self._post(
                     "support",
                     request_body,
                     capability=capability,
                     visibility=visibility,
+                    reply_body_to_log=partial(_tagged_reply_body, reply_reader),
                     retries=self._retries,
                     should_retry=_was_not_taken_in_and_no_retry_after,
                 )
@@ -401,12 +417,9 @@ class HttpCapabilityInvocation:
                     "support", capability, error, visibility=visibility
                 ) from error
             try:
-                attributes_back = read_support_channel(
-                    visibility.conceal_body(response.json())
-                )
+                return reply_reader.read(response)
             except _MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("support", capability) from exc
-            return ActionReply(attributes=attributes_back)
 
     async def status(
         self,
@@ -415,6 +428,7 @@ class HttpCapabilityInvocation:
         transaction_id: str,
         *,
         visibility: Visibility = NOTHING_HELD,
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         """The path is the Beckn convention, as `/support` is."""
 
@@ -431,12 +445,18 @@ class HttpCapabilityInvocation:
                 transaction_id=transaction_id,
                 timestamp=_now(),
             )
+            reply_reader = ActionReplyReader(
+                read_attributes=read_commitment_attributes,
+                visibility=visibility,
+                reply_marks=reply_marks,
+            )
             try:
                 response = await self._post(
                     "status",
                     request_body,
                     capability=capability,
                     visibility=visibility,
+                    reply_body_to_log=partial(_tagged_reply_body, reply_reader),
                     retries=self._retries,
                     should_retry=_is_transient_and_no_retry_after,
                 )
@@ -445,12 +465,9 @@ class HttpCapabilityInvocation:
                     "status", capability, error, visibility=visibility
                 ) from error
             try:
-                attributes_back = read_commitment_attributes(
-                    visibility.conceal_body(response.json())
-                )
+                return reply_reader.read(response)
             except _MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("status", capability) from exc
-            return ActionReply(attributes=attributes_back)
 
     async def _post(  # noqa: PLR0913
         self,
@@ -459,6 +476,7 @@ class HttpCapabilityInvocation:
         *,
         capability: ProviderCapability,
         visibility: Visibility,
+        reply_body_to_log: Callable[[httpx.Response], object],
         retries: int = 0,
         should_retry: RetryPredicate | None = None,
     ) -> httpx.Response:
@@ -500,10 +518,19 @@ class HttpCapabilityInvocation:
             call_log.transaction_id,
             labels=call_log.labels,
             status=response.status_code,
-            body=visibility.conceal(response.text),
+            body=reply_body_to_log(response),
             **call_log.fields,
         )
         return response
+
+
+def _tagged_reply_body(reader: ActionReplyReader, response: httpx.Response) -> object:
+    # Read again for the log: a parse is cheap, and `_post` stays one shape.
+    # A reply it cannot read is logged without its body: no fields to tag.
+    try:
+        return reader.read(response).attributes
+    except _MALFORMED_RESPONSE:
+        return None
 
 
 @dataclass(frozen=True)

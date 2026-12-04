@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from dss.config.schema_pack_fetch import DEFAULT_PACK_DIR
+from dss.config.settings import DEFAULT_PACK_DIR
 from dss.core.schema_packs.models import FieldSpec
 from dss.core.schema_packs.service import flatten_fields
 from tools.mock_network.generators import (

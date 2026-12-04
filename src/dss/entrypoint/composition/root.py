@@ -20,7 +20,6 @@ three network settings to light the whole path up.
 from __future__ import annotations
 
 import logging
-import os
 import warnings
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
@@ -59,6 +58,7 @@ from dss.config.edge_translation_loader import (
     TranslationBinding,
     load_edge_translation_config,
 )
+from dss.config.environment import AzureOpenAI
 from dss.config.identity_loader import load_identity
 from dss.config.policy_loader import load_policy_pack
 from dss.config.prompt_service import build_prompt_service
@@ -66,7 +66,7 @@ from dss.config.redaction_loader import load_redaction_config
 from dss.config.schema_pack_fetch import (
     fetch_packs,
 )
-from dss.config.settings import Settings
+from dss.config.settings import AzureOpenAISettings, Settings
 from dss.core.channel.localize import build_localizer
 from dss.core.channel.models import ClarificationText
 from dss.core.channel.service import answer_for_session_busy
@@ -797,15 +797,13 @@ def _resolve_model(model: str, settings: Settings) -> ModelBinding:
     if not model.startswith("azure:"):
         return model
     deployment = model.split(":", 1)[1]
-    try:
-        endpoint = os.environ["AZURE_OPENAI_ENDPOINT"]
-        api_key = os.environ["AZURE_OPENAI_API_KEY"]
-    except KeyError as exc:
+    azure = AzureOpenAISettings()
+    if not (azure.endpoint and azure.api_key):
         raise RuntimeError(
-            f"{model!r} needs AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY in "
-            "the environment (they are read by the SDK, not from DSS settings)."
-        ) from exc
-    return build_azure_model(deployment, endpoint=endpoint, api_key=api_key)
+            f"{model!r} needs {AzureOpenAI.AZURE_OPENAI_ENDPOINT} and "
+            f"{AzureOpenAI.AZURE_OPENAI_API_KEY} in the process environment."
+        )
+    return build_azure_model(deployment, endpoint=azure.endpoint, api_key=azure.api_key)
 
 
 def _intent_llm(settings: Settings) -> LLMProvider:

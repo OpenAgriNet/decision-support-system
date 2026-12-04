@@ -4,6 +4,8 @@ in, the reply they come back in, and how a failed read is reported."""
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -12,6 +14,8 @@ from dss.adapters.invocation.client import (
     HttpCapabilityInvocation,
     build_status_request,
 )
+from dss.core.forms.masking import ReplyMarks
+from dss.core.redaction.visibility import Visibility
 from dss.core.shared.models import ProviderFailureKind
 from dss.ports.invocation import ProviderCallFailedError
 from tests.support.providers import build_capability
@@ -159,7 +163,9 @@ class _Replies:
         return httpx.Response(200, json=_READ)
 
 
-def _invocation(handler: _Replies) -> HttpCapabilityInvocation:
+def _invocation(
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> HttpCapabilityInvocation:
     return HttpCapabilityInvocation(
         client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         base_url="https://provider-network-vistaar.da.gov.in/oan",
@@ -252,3 +258,72 @@ async def test_each_read_is_a_new_contract() -> None:
     await invocation.status(PROVIDER, ATTRIBUTES, "txn-2")
 
     assert len(set(handler.contract_ids)) == 2
+
+
+_DESCRIPTION = _CASE["grievance"]["description"]
+_OTP = "4821"
+_HOLDS_OTP = Visibility(values={"«otp_1»": _OTP}, credentials=frozenset({"«otp_1»"}))
+
+
+def _debug_lines(caplog: pytest.LogCaptureFixture) -> str:
+    return " ".join(str(vars(record)) for record in caplog.records)
+
+
+async def test_marked_reply_fields_and_an_echoed_otp_come_back_as_tags(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    case = {**_CASE, "case": {**_CASE["case"], "note": f"OTP {_OTP} used"}}
+    read = {"message": {"contract": {"commitments": [{"commitmentAttributes": case}]}}}
+
+    with caplog.at_level(logging.DEBUG, logger="dss.trace"):
+        reply = await _invocation(lambda _: httpx.Response(200, json=read)).status(
+            PROVIDER,
+            ATTRIBUTES,
+            "txn-1",
+            visibility=_HOLDS_OTP,
+            reply_marks=ReplyMarks(action="status", paths=("grievance.description",)),
+        )
+
+    tag = "«reply_status_grievance_description_1»"
+    assert reply.attributes["grievance"]["description"] == tag
+    assert reply.attributes["case"]["note"] == "OTP «otp_1» used"
+    assert reply.visibility.reveal(tag) == _DESCRIPTION
+    assert tag in _debug_lines(caplog)
+    assert _DESCRIPTION not in _debug_lines(caplog)
+    assert _OTP not in _debug_lines(caplog)
+
+
+async def test_a_refusal_echoing_the_otp_holds_its_tag(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(422, text=f"OTP {_OTP} has expired")
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="dss.trace"),
+        pytest.raises(ProviderCallFailedError) as failed,
+    ):
+        await _invocation(refuse).status(
+            PROVIDER, ATTRIBUTES, "txn-1", visibility=_HOLDS_OTP
+        )
+
+    assert failed.value.reason == "OTP «otp_1» has expired"
+    assert _OTP not in _debug_lines(caplog)
+
+
+async def test_a_transport_error_echoing_the_otp_holds_its_tag(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def drop(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"refused while sending OTP {_OTP}")
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="dss.trace"),
+        pytest.raises(ProviderCallFailedError),
+    ):
+        await _invocation(drop).status(
+            PROVIDER, ATTRIBUTES, "txn-1", visibility=_HOLDS_OTP
+        )
+
+    assert "«otp_1»" in _debug_lines(caplog)
+    assert _OTP not in _debug_lines(caplog)

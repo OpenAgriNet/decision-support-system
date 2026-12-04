@@ -37,17 +37,15 @@ from dss.core.forms.models import (
     FormRecords,
     FormSubmission,
     JsonScalar,
-    MaskedSubmission,
-    PiiClass,
     TextChoice,
     UnknownForm,
     ValidSubmission,
 )
+from dss.core.forms.paths import set_at, value_at
 from dss.core.forms.registry import FormLookup, FormRegistry
 from dss.core.intent.models import Ask
 from dss.core.planner.models import Failure
 from dss.core.provider_discovery.models import DiscoveryResult, ProviderCapability
-from dss.core.redaction.visibility import Visibility
 from dss.core.schema_packs.models import SchemaPackFiles, SchemaPackSkipped
 from dss.core.schema_packs.service import PACK_DEFECTS, is_api_pack
 from dss.core.shared.models import (
@@ -209,13 +207,30 @@ def _read_leaf(
     context = FormContext(
         scheme=_scheme_of(leaf, document), category=category, action=action
     )
-    return ActionSchema(context=context, must_send=must_send, jsonld=jsonld)
+    return ActionSchema(
+        context=context,
+        must_send=must_send,
+        marked_reply_paths=_marked_reply_paths(leaf, document),
+        jsonld=jsonld,
+    )
 
 
 def _must_send_paths(leaf: dict) -> list[str]:
-    paths = leaf["x-oan-fields"]["mustSend"]
+    return _field_list(leaf["x-oan-fields"]["mustSend"], "mustSend")
+
+
+def _marked_reply_paths(leaf: dict, document: dict) -> tuple[str, ...]:
+    comes_back = _field_list(leaf["x-oan-fields"].get("comesBack", []), "comesBack")
+    return tuple(
+        path
+        for path in comes_back
+        if _PII_MARK in (_definition_at(leaf, path, document) or {})
+    )
+
+
+def _field_list(paths: object, key: str) -> list[str]:
     if not isinstance(paths, list):
-        raise TypeError(f"mustSend must be a list, got {type(paths).__name__}")
+        raise TypeError(f"{key} must be a list, got {type(paths).__name__}")
     return paths
 
 
@@ -411,43 +426,6 @@ def free_text_of(valid: ValidSubmission) -> tuple[str, ...]:
         and field.kind in _TYPED_KINDS
         and field.name in valid.values
     )
-
-
-def mask_pii_fields(valid: ValidSubmission) -> MaskedSubmission:
-    pii_fields = {
-        position: field
-        for position, field in enumerate(valid.definition.fields, start=1)
-        if field.pii_class is not None and field.name in valid.values
-    }
-    tags = {
-        field.name: _pii_tag_for(valid.definition.context, field.name, position)
-        for position, field in pii_fields.items()
-    }
-    credentials = frozenset(
-        tags[field.name]
-        for field in pii_fields.values()
-        if field.pii_class == PiiClass.CREDENTIAL
-    )
-    return MaskedSubmission(
-        submission=valid.model_copy(update={"values": {**valid.values, **tags}}),
-        visibility=Visibility(
-            values={tag: valid.values[name] for name, tag in tags.items()},
-            never_concealed=credentials,
-        ),
-    )
-
-
-_CAMEL_BREAK = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
-_NOT_TAG_CHARACTER = re.compile(r"[^a-z0-9]+")
-
-
-def _pii_tag_for(context: FormContext, field_name: str, position: int) -> str:
-    # Named after the form's action and the field, so a log shows which field
-    # a tag hides, and a details form and its init form never share one.
-    # Numbered by the field's place, so two names that read alike still differ.
-    words = _CAMEL_BREAK.sub("_", field_name).lower()
-    name = _NOT_TAG_CHARACTER.sub("_", words).strip("_")
-    return f"«form_{context.action}_{name}_{position}»"
 
 
 # What the audit record and the trace hold in place of a farmer's value.
@@ -697,7 +675,7 @@ def build_action_attributes(
     sources = _Sources(provider, values, init_values or {})
     body: dict = dict(schema.jsonld)
     for field in schema.must_send:
-        _set_at(body, field.path, _value_for(field, sources))
+        set_at(body, field.path, _value_for(field, sources))
     return body
 
 
@@ -758,14 +736,6 @@ def _delete_at(body: dict, path: str) -> None:
             node.pop(segment, None)
 
 
-def _set_at(body: dict, path: str, value: JsonScalar) -> None:
-    *parents, leaf = path.split(".")
-    node = body
-    for segment in parents:
-        node = node.setdefault(segment, {})
-    node[leaf] = value
-
-
 def candidates_for_scheme(
     candidates: Sequence[ProviderCapability], scheme_code: str
 ) -> tuple[ProviderCapability, ...]:
@@ -776,7 +746,7 @@ def candidates_for_scheme(
     return tuple(
         candidate
         for candidate in candidates
-        if _advertised_at(candidate, _SCHEME_PATH) == scheme_code
+        if value_at(candidate.advertised, _SCHEME_PATH) == scheme_code
     )
 
 
@@ -788,15 +758,6 @@ def discovery_for_scheme(
             candidates_for_scheme(ask.capabilities, scheme_code)
         )
     )
-
-
-def _advertised_at(candidate: ProviderCapability, path: str) -> object:
-    node: object = candidate.advertised
-    for segment in path.split("."):
-        if not isinstance(node, Mapping):
-            return None
-        node = node.get(segment)
-    return node
 
 
 def clear_awaiting_init_record(forms: FormRecords) -> FormRecords:

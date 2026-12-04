@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import io
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -10,10 +11,12 @@ from unittest.mock import patch
 import anyio
 import pytest
 import yaml
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from dss.adapters.sinks.memory import MemoryTurnSink
 from dss.config.clarification_text_loader import load_clarification_text
 from dss.core.channel.service import answer_for_session_busy
+from dss.core.forms.masking import NO_REPLY_MARKS, ReplyMarks
 from dss.core.forms.models import (
     ActionReply,
     ChallengeMethod,
@@ -56,6 +59,8 @@ from dss.core.shared.models import (
 )
 from dss.core.shared.network import NetworkTransactionID
 from dss.core.shared.session_state import SessionState
+from dss.observability.concealment import watch_turn_concealment
+from dss.observability.log_fields import KeyValueFormatter
 from dss.orchestration.form_action_path import FormActionPath
 from dss.orchestration.form_path import FormPath, FormPathComponents
 from dss.orchestration.orchestrator import Orchestrator
@@ -1430,6 +1435,7 @@ class _SupportInFlight(RecordingActionInvocation):
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         self.in_flight.set()
         await anyio.sleep_forever()
@@ -1602,3 +1608,128 @@ async def test_a_pm_kisan_status_is_read_over_two_form_turns() -> None:
     assert status.attributes["case"] == {"filedOn": "2026-10-29"}
     assert status.sent()["challenge"]["response"]["value"] == _OTP
     assert _stored_state(store).forms["offer-1"].status is FormStatus.DONE
+
+
+def _exported(spans: InMemorySpanExporter) -> str:
+    return " ".join(
+        str(dict(span.attributes or {})) for span in spans.get_finished_spans()
+    )
+
+
+async def test_a_refusal_echoing_the_otp_reaches_the_composer_and_traces_as_a_tag(
+    spans, monkeypatch, caplog
+) -> None:
+    monkeypatch.setenv("DSS_TRACE_INCLUDE_MESSAGE_CONTENT", "true")
+    caplog.set_level(logging.DEBUG)
+    otp = "4821"
+    refused = ProviderCallFailedError(
+        "support",
+        "openagrinet:Grievance",
+        ProviderFailureKind.REFUSED,
+        reason=f"OTP {otp} has expired",
+    )
+    invocation = RecordingActionInvocation(
+        replies={ProviderAction.INIT: _CHALLENGE},
+        failures={ProviderAction.SUPPORT: refused},
+    )
+    compose = _FakeCompose("The code has expired.")
+    orch, _, _ = _build_kisan_orchestrator(invocation, compose=compose)
+    await _collect(orch, _kisan_details_turn())
+
+    await _collect(orch, _init_response_turn({"challenge.response.value": otp}))
+
+    assert "has expired" in repr(compose.evidence)
+    assert otp not in repr(compose.evidence)
+    assert otp not in _exported(spans)
+    assert otp not in caplog.text
+
+
+@pytest.fixture
+def printed() -> Iterator[io.StringIO]:
+    """Stderr as the app prints it, formatted while the turn is still current."""
+
+    lines = io.StringIO()
+    handler = logging.StreamHandler(lines)
+    handler.setFormatter(KeyValueFormatter("%(message)s"))
+    logging.getLogger("dss").addHandler(handler)
+    yield lines
+    logging.getLogger("dss").removeHandler(handler)
+
+
+async def _run_and_log_its_crash(orch: Orchestrator, turn: UserTurn) -> None:
+    # As the HTTP layer does: the request holds the turn's values, and logs
+    # the crash with its message and stack once the turn has raised.
+    watch_turn_concealment()
+    try:
+        await _collect(orch, turn)
+    except ValueError:
+        logging.getLogger("dss.http").exception("request failed")
+
+
+async def test_a_check_that_crashes_on_the_otp_prints_no_otp(
+    spans, printed, monkeypatch
+) -> None:
+    otp = "4821"
+
+    def crash(submission, forms):
+        raise ValueError(f"input_value='{otp}'")
+
+    orch, store, _ = _build_kisan_orchestrator(RecordingActionInvocation(_TICKET))
+    _save_waiting(store, "offer-1")
+    monkeypatch.setattr("dss.orchestration.form_path.validate_submission", crash)
+
+    await _run_and_log_its_crash(
+        orch, _init_response_turn({"challenge.response.value": otp})
+    )
+
+    assert "input_value=" in printed.getvalue()
+    assert otp not in printed.getvalue()
+    assert otp not in _exported(spans)
+
+
+async def test_an_otp_that_fails_its_check_stays_hidden_for_the_whole_turn(
+    spans, printed, monkeypatch
+) -> None:
+    mistyped = "48210"  # five digits: the pack wants four
+
+    def crash(errors, text):
+        raise ValueError(f"cannot explain {mistyped}")
+
+    orch, store, _ = _build_kisan_orchestrator(RecordingActionInvocation(_TICKET))
+    _save_waiting(store, "offer-1")
+    monkeypatch.setattr("dss.orchestration.form_path.end_for_invalid_form", crash)
+
+    await _run_and_log_its_crash(
+        orch, _init_response_turn({"challenge.response.value": mistyped})
+    )
+
+    assert "cannot explain" in printed.getvalue()
+    assert mistyped not in printed.getvalue()
+    assert mistyped not in _exported(spans)
+
+
+_STATUS_REPLY = {
+    "grievance": {"description": "My last installment has not come."},
+    "case": {"status": {"code": "Closed"}, "reply": "Paid to SBI 4411 on 2 Nov."},
+}
+
+
+async def test_marked_status_reply_fields_are_tags_to_the_model_values_to_the_farmer(
+    spans, monkeypatch
+) -> None:
+    monkeypatch.setenv("DSS_TRACE_INCLUDE_MESSAGE_CONTENT", "true")
+    desk_reply = _STATUS_REPLY["case"]["reply"]
+    invocation = RecordingActionInvocation(
+        replies={ProviderAction.INIT: _CHALLENGE, ProviderAction.STATUS: _STATUS_REPLY}
+    )
+    compose = _FakeCompose("The desk said: «reply_status_case_reply_2»")
+    orch, _, _ = _build_kisan_orchestrator(invocation, compose=compose)
+    await _collect(orch, _form_turn(_KISAN_LOOKUP, context=_PMKISAN_STATUS))
+
+    read = _finished(await _collect(orch, _init_response_turn()))
+
+    assert desk_reply not in repr(compose.evidence)
+    assert "«reply_status_case_reply_2»" in repr(compose.evidence)
+    assert desk_reply not in _exported(spans)
+    (text,) = read.content
+    assert text.text == f"The desk said: {desk_reply}"

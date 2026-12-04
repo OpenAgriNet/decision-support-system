@@ -9,7 +9,10 @@ from contextvars import Context
 import anyio
 import pytest
 
+from dss.core.redaction.visibility import Visibility
+from dss.observability.concealment import hold_for_telemetry, watch_turn_concealment
 from dss.observability.log_fields import (
+    ConcealingFormatter,
     KeyValueFormatter,
     TurnFilter,
     bind_turn_ids,
@@ -133,3 +136,42 @@ def test_stderr_puts_fields_on_the_error_line_before_the_traceback():
 
     assert first == "failed transaction_id=txn-1"
     assert "ValueError: boom" in rest[-1]
+
+
+def test_stderr_hides_the_turn_s_values_in_the_line_and_its_traceback():
+    def check() -> str:
+        watch_turn_concealment()
+        hold_for_telemetry(
+            Visibility(values={"«otp_1»": "4821"}, credentials=frozenset({"«otp_1»"}))
+        )
+        try:
+            raise ValueError("OTP 4821 rejected")
+        except ValueError:
+            record = logging.LogRecord(
+                "dss.test",
+                logging.ERROR,
+                __file__,
+                1,
+                "OTP %s",
+                ("4821",),
+                sys.exc_info(),
+            )
+        record.otp = "4821"
+        return KeyValueFormatter("%(message)s").format(record)
+
+    line = Context().run(check)
+
+    assert "«otp_1»" in line
+    assert "4821" not in line
+
+
+def test_another_library_s_line_hides_the_turn_s_values():
+    def check() -> str:
+        watch_turn_concealment()
+        hold_for_telemetry(Visibility(values={"«phone_1»": "9876543210"}))
+        record = logging.LogRecord(
+            "uvicorn.error", logging.ERROR, __file__, 1, "for 9876543210", None, None
+        )
+        return ConcealingFormatter(logging.Formatter("%(message)s")).format(record)
+
+    assert Context().run(check) == "for «phone_1»"

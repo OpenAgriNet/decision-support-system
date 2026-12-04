@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from dss.config.settings import Settings
+from dss.config.settings import ObservabilitySettings, Settings
 
 
 # `_env_file=None` on the tests that assert code defaults: `Settings` loads a
@@ -205,3 +205,14 @@ def test_blank_network_ids_keep_their_defaults(monkeypatch: pytest.MonkeyPatch) 
 
     assert settings.network_host_id == "oan"
     assert settings.network_sender_id == "consumer.oan.dev"
+
+
+def test_exporter_settings_ignore_dot_env(monkeypatch, tmp_path) -> None:
+    """logfire reads only the process environment. Were the DSS to read `.env`
+    too, the two could disagree on where traces go."""
+
+    (tmp_path / ".env").write_text("OTEL_TRACES_EXPORTER=none\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OTEL_TRACES_EXPORTER", raising=False)
+
+    assert ObservabilitySettings().traces_exporter == ""

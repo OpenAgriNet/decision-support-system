@@ -17,11 +17,21 @@ from typing import Annotated
 from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from dss.config.schema_pack_fetch import DEFAULT_PACK_DIR
+from dss.config.environment import AzureOpenAI, Observability, SchemaPacks
 from dss.core.location.service import DEFAULT_NEAREST_MAX_KM
 
 # Ships beside this module, so it resolves the same however the app is started.
 DEFAULT_AREA_CSV = Path(__file__).resolve().parent / "areas.csv"
+
+# Where the packs go. Anchored to this file, not the working directory: the
+# service is started with `uvicorn --factory` from wherever the operator
+# happens to be, and a relative default would resolve against that.
+#
+# `parents[3]` is the repo root from `src/dss/config/`. That holds for a source
+# checkout, which is what the default is for. An installed wheel puts this
+# module under `site-packages`, where there is no repo root and no
+# `var/` — a deployment sets DSS_SCHEMA_PACK_DIR to a mounted path instead.
+DEFAULT_PACK_DIR = Path(__file__).parents[3] / "var" / "schema-packs"
 
 
 class Settings(BaseSettings):
@@ -294,3 +304,46 @@ class Settings(BaseSettings):
     @property
     def turns_path(self) -> Path:
         return self.evidence_dir / "turns.jsonl"
+
+
+# The settings below read the process environment only, never `.env`: the
+# OpenTelemetry SDK, logfire and the scripts read it that way, so the DSS sees
+# what they see.
+_PROCESS_ENVIRONMENT = SettingsConfigDict(extra="ignore")
+
+
+class ObservabilitySettings(BaseSettings):
+    model_config = _PROCESS_ENVIRONMENT
+
+    otlp_endpoint: str = Field(
+        "", validation_alias=Observability.OTEL_EXPORTER_OTLP_ENDPOINT
+    )
+    traces_exporter: str = Field(
+        "", validation_alias=Observability.OTEL_TRACES_EXPORTER
+    )
+    # Only an exact `true` opts in: the cost is a farmer's words leaving the process.
+    include_message_content: str = Field(
+        "", validation_alias=Observability.DSS_TRACE_INCLUDE_MESSAGE_CONTENT
+    )
+    log_level: str = Field("INFO", validation_alias=Observability.DSS_LOG_LEVEL)
+
+    @property
+    def is_tracing_enabled(self) -> bool:
+        return bool(self.otlp_endpoint)
+
+    @property
+    def should_include_message_content(self) -> bool:
+        return self.include_message_content == "true"
+
+
+class SchemaPackSettings(BaseSettings):
+    model_config = _PROCESS_ENVIRONMENT
+
+    github_token: str = Field("", validation_alias=SchemaPacks.GITHUB_TOKEN)
+
+
+class AzureOpenAISettings(BaseSettings):
+    model_config = _PROCESS_ENVIRONMENT
+
+    endpoint: str = Field("", validation_alias=AzureOpenAI.AZURE_OPENAI_ENDPOINT)
+    api_key: str = Field("", validation_alias=AzureOpenAI.AZURE_OPENAI_API_KEY)

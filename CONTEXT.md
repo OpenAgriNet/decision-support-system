@@ -17,3 +17,9 @@
 **Challenge method** — what the provider sent the farmer to answer. Only `OTP` today.
 
 **Form action** — a button beside a form's submit, such as Resend OTP. Pressing it sends no values.
+
+**PII mark** — the pack's note on a field that its value is personal. The pack decides, not the DSS.
+
+**Tag** — what stands in for a personal value, such as `«phone_1»`. The model, the record and telemetry see the tag; only the provider and the farmer see the value.
+
+**Credential** — a personal value that proves who the farmer is, such as an OTP. Sent only to the provider that asked for it.
