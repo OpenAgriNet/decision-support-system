@@ -1,16 +1,12 @@
 from __future__ import annotations
 
-import json
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from dss.adapters.network_common import SourceReference, extract_source_reference
 from dss.core.provider_discovery.models import DiscoveredAnswer
-
-# What a reply that cannot be read raises, whichever step fails.
-MALFORMED_RESPONSE = (json.JSONDecodeError, UnicodeDecodeError, ValidationError)
 
 
 class _WireModel(BaseModel):

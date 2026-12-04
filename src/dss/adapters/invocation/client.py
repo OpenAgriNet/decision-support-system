@@ -6,20 +6,22 @@ assembled by the caller; this module only wraps them in the network envelope.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import httpx
+from pydantic import ValidationError
 
 from dss.adapters.http_client import HttpClient, RetryPredicate
 from dss.adapters.invocation.action_reply import ActionReplyReader
 from dss.adapters.invocation.failures import kind_of, reason_of, was_not_taken_in
 from dss.adapters.invocation.replies import (
-    MALFORMED_RESPONSE,
     read_commitment_attributes,
     read_select_answers,
     read_support_channel,
@@ -59,6 +61,9 @@ __all__ = [
     "build_status_request",
     "build_support_request",
 ]
+
+# What a reply that cannot be read raises, whichever step fails.
+_MALFORMED_RESPONSE = (json.JSONDecodeError, UnicodeDecodeError, ValidationError)
 
 _DEFAULT_STATUS_DESCRIPTOR = {"code": "DRAFT", "name": "Draft"}
 _DEFAULT_OFFER_ID = "offer:open-data"
@@ -319,7 +324,7 @@ class HttpCapabilityInvocation:
                     provider_id=capability.provider_id,
                     provider_name=capability.provider_name,
                 )
-            except MALFORMED_RESPONSE as exc:
+            except _MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("select", capability) from exc
             for key, value in _select_outcome(answers).items():
                 call.set_attribute(key, value)
@@ -358,7 +363,7 @@ class HttpCapabilityInvocation:
                     request_body,
                     capability=capability,
                     visibility=visibility,
-                    reply_body_to_log=reply_reader.body_to_log,
+                    reply_body_to_log=partial(_tagged_reply_body, reply_reader),
                 )
             except httpx.HTTPError as error:
                 raise _as_call_error(
@@ -366,7 +371,7 @@ class HttpCapabilityInvocation:
                 ) from error
             try:
                 return reply_reader.read(response)
-            except MALFORMED_RESPONSE as exc:
+            except _MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("init", capability) from exc
 
     async def support(
@@ -404,7 +409,7 @@ class HttpCapabilityInvocation:
                     request_body,
                     capability=capability,
                     visibility=visibility,
-                    reply_body_to_log=reply_reader.body_to_log,
+                    reply_body_to_log=partial(_tagged_reply_body, reply_reader),
                     retries=self._retries,
                     should_retry=_was_not_taken_in_and_no_retry_after,
                 )
@@ -414,7 +419,7 @@ class HttpCapabilityInvocation:
                 ) from error
             try:
                 return reply_reader.read(response)
-            except MALFORMED_RESPONSE as exc:
+            except _MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("support", capability) from exc
 
     async def status(
@@ -453,7 +458,7 @@ class HttpCapabilityInvocation:
                     request_body,
                     capability=capability,
                     visibility=visibility,
-                    reply_body_to_log=reply_reader.body_to_log,
+                    reply_body_to_log=partial(_tagged_reply_body, reply_reader),
                     retries=self._retries,
                     should_retry=_is_transient_and_no_retry_after,
                 )
@@ -463,7 +468,7 @@ class HttpCapabilityInvocation:
                 ) from error
             try:
                 return reply_reader.read(response)
-            except MALFORMED_RESPONSE as exc:
+            except _MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("status", capability) from exc
 
     async def _post(  # noqa: PLR0913
@@ -519,6 +524,15 @@ class HttpCapabilityInvocation:
             **call_log.fields,
         )
         return response
+
+
+def _tagged_reply_body(reader: ActionReplyReader, response: httpx.Response) -> object:
+    # Read again for the log: a parse is cheap, and `_post` stays one shape.
+    # A reply it cannot read is logged without its body: no fields to tag.
+    try:
+        return reader.read(response).attributes
+    except _MALFORMED_RESPONSE:
+        return None
 
 
 @dataclass(frozen=True)

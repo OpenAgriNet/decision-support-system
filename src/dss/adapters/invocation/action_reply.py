@@ -8,7 +8,6 @@ from typing import Any
 
 import httpx
 
-from dss.adapters.invocation.replies import MALFORMED_RESPONSE
 from dss.core.forms.models import ActionReply
 from dss.core.forms.service import mask_reply_pii
 from dss.core.redaction.visibility import Visibility
@@ -33,11 +32,3 @@ class ActionReplyReader:
             action=self.action,
         )
         return ActionReply(attributes=masked.attributes, visibility=masked.visibility)
-
-    def body_to_log(self, response: httpx.Response) -> object:
-        # Read again for the log: a parse is cheap, and `_post` stays one shape.
-        # A reply it cannot read is logged without its body: no fields to tag.
-        try:
-            return self.read(response).attributes
-        except MALFORMED_RESPONSE:
-            return None
