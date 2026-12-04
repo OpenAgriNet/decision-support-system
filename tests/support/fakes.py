@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from dss.core.forms.models import ActionReply
+from dss.core.forms.service import mask_reply_pii
 from dss.core.intent.models import Scheme, SchemeEntry, SubjectCategory
 from dss.core.planner.models import Skill
 from dss.core.provider_discovery.models import ProviderCapability
@@ -29,6 +30,7 @@ from dss.core.shared.models import (
 from dss.core.shared.network import NetworkTransactionID
 from dss.ports.area_lookup import AreaMatch
 from dss.ports.capability_tools import CapabilityTools
+from dss.ports.invocation import ProviderCallFailedError
 from dss.ports.prompts import PromptIdentifier
 
 
@@ -303,6 +305,7 @@ class ActionCall:
     attributes: dict
     transaction_id: NetworkTransactionID
     visibility: Visibility
+    marked_reply_paths: tuple[str, ...] = ()
 
     def sent(self) -> dict:
         # What the provider receives: the client reveals the tags at the POST.
@@ -333,6 +336,7 @@ class RecordingActionInvocation:
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
+        marked_reply_paths: tuple[str, ...] = (),
     ) -> ActionReply:
         return self._answer(
             ActionCall(
@@ -341,6 +345,7 @@ class RecordingActionInvocation:
                 attributes,
                 transaction_id,
                 visibility,
+                marked_reply_paths,
             )
         )
 
@@ -351,6 +356,7 @@ class RecordingActionInvocation:
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
+        marked_reply_paths: tuple[str, ...] = (),
     ) -> ActionReply:
         return self._answer(
             ActionCall(
@@ -359,6 +365,7 @@ class RecordingActionInvocation:
                 attributes,
                 transaction_id,
                 visibility,
+                marked_reply_paths,
             )
         )
 
@@ -369,6 +376,7 @@ class RecordingActionInvocation:
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
+        marked_reply_paths: tuple[str, ...] = (),
     ) -> ActionReply:
         return self._answer(
             ActionCall(
@@ -377,12 +385,23 @@ class RecordingActionInvocation:
                 attributes,
                 transaction_id,
                 visibility,
+                marked_reply_paths,
             )
         )
 
     def _answer(self, call: ActionCall) -> ActionReply:
+        """Honours the port as the HTTP client does: held values come back
+        concealed, and the pack's marked reply fields as tags."""
+
         self.calls.append(call)
         failure = self._failures.get(call.action, self._failure)
+        if isinstance(failure, ProviderCallFailedError) and failure.reason:
+            failure.reason = call.visibility.conceal(failure.reason)
         if failure is not None:
             raise failure
-        return ActionReply(attributes=self._replies.get(call.action, self._reply))
+        masked = mask_reply_pii(
+            call.visibility.conceal_body(self._replies.get(call.action, self._reply)),
+            marked_paths=call.marked_reply_paths,
+            action=call.action.value,
+        )
+        return ActionReply(attributes=masked.attributes, visibility=masked.visibility)

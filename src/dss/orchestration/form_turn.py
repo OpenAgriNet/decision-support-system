@@ -25,7 +25,7 @@ from dss.core.forms.models import ActionSchema, FlowEnding, FormContext
 from dss.core.intent.models import Ask, Scheme
 from dss.core.intent.service import scheme_with_code
 from dss.core.planner.models import Failure
-from dss.core.provider_discovery.models import DiscoveredAnswer, ProviderCapability
+from dss.core.provider_discovery.models import ProviderCapability
 from dss.core.redaction.turn import surrounding_texts_of, with_surrounding_texts
 from dss.core.redaction.visibility import Visibility
 from dss.core.shared.models import (
@@ -36,12 +36,13 @@ from dss.core.shared.models import (
     TurnOutcome,
     UserTurn,
 )
+from dss.observability.concealment import hold_for_telemetry
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
 from dss.orchestration import provider_action
 from dss.orchestration.form_offer import ask_for_form
 from dss.orchestration.orchestrator import build_turn_finished, outcome_for, spoken_text
-from dss.orchestration.provider_action import warn_auth_refused
+from dss.orchestration.provider_action import ProviderAnswer, warn_auth_refused
 from dss.orchestration.redaction import RedactTexts
 from dss.orchestration.stage_content import provider_response_text
 from dss.ports.invocation import ProviderActionInvocation
@@ -84,6 +85,7 @@ async def redact_texts[InputT: TurnInput](
         redaction = await redact(
             [*surroundings, *free_text], transaction_id=turn.transaction_id
         )
+    hold_for_telemetry(redaction.visibility)
     form_turn.recorder.redacted(found=redaction.found, failed=redaction.failed)
     tagged_surroundings = redaction.texts[: len(surroundings)]
     tagged_free_text = redaction.texts[len(surroundings) :]
@@ -103,7 +105,7 @@ async def call_provider_action(  # noqa: PLR0913
     invocation: ProviderActionInvocation,
     visibility: Visibility,
     init_values: Mapping[str, str] | None = None,
-) -> DiscoveredAnswer | Failure:
+) -> ProviderAnswer | Failure:
     with trace_component(Stage.PROVIDER_ACTION, form_turn.ctx.trace_id):
         response = await provider_action.call_provider_action(
             provider,
@@ -114,6 +116,11 @@ async def call_provider_action(  # noqa: PLR0913
             visibility=visibility,
             init_values=init_values,
         )
+        if isinstance(response, Failure):
+            output = provider_response_text(response)
+        else:
+            hold_for_telemetry(response.visibility)
+            output = provider_response_text(response.answer)
         set_current_span_attributes(
             action=action.context.action,
             provider_id=provider.provider_id,
@@ -121,7 +128,7 @@ async def call_provider_action(  # noqa: PLR0913
         )
         set_current_span_content(
             input=f"{action.context.action} to {provider.provider_name}",
-            output=provider_response_text(response),
+            output=output,
         )
     return response
 
@@ -154,7 +161,7 @@ async def send_init(  # noqa: PLR0913
     if isinstance(reply, Failure):
         warn_if_auth_refused(reply, form_turn.ctx)
         return reply
-    challenge = read_issued_challenge(reply.attributes)
+    challenge = read_issued_challenge(reply.answer.attributes)
     if isinstance(challenge, UnknownChallenge):
         _warn_unknown_challenge(challenge)
     return challenge

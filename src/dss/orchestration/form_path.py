@@ -61,12 +61,8 @@ from dss.core.moderation.service import moderate
 from dss.core.planner.evidence import assemble_evidence
 from dss.core.planner.models import Evidence, Failure
 from dss.core.policy.models import Policy
-from dss.core.provider_discovery.models import (
-    DiscoveredAnswer,
-    DiscoveryResult,
-    ProviderCapability,
-)
-from dss.core.redaction.visibility import NOTHING_HELD, Visibility
+from dss.core.provider_discovery.models import DiscoveryResult, ProviderCapability
+from dss.core.redaction.visibility import NOTHING_HELD, Visibility, withholding
 from dss.core.shared.models import (
     ProviderAction,
     TurnContext,
@@ -76,6 +72,11 @@ from dss.core.shared.models import (
     UserTurn,
 )
 from dss.core.stream_response.service import ComposeStream
+from dss.observability.concealment import (
+    hold_for_telemetry,
+    hold_provisionally,
+    release_provisional_hold,
+)
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
 from dss.orchestration.discovery import DiscoverProviders
@@ -95,6 +96,7 @@ from dss.orchestration.orchestrator import (
     refusal_for,
     reveal_to_farmer,
 )
+from dss.orchestration.provider_action import ProviderAnswer
 from dss.orchestration.redaction import RedactTexts
 from dss.orchestration.session import Session
 from dss.orchestration.stage_content import (
@@ -177,6 +179,8 @@ class FormPath:
     ) -> AsyncGenerator[TurnEvent]:
         form_turn = FormTurn(turn=turn, ctx=ctx, recorder=recorder)
         submission = turn.input
+        # Until masking gives them tags: a check that fails may quote them.
+        hold_provisionally(withholding(value.value for value in submission.values))
         handle = (
             self._handle_init_response
             if submission.context.action == ProviderAction.INIT
@@ -328,6 +332,7 @@ class FormPath:
         # The saved details are a second form: masked too, and their tags held
         # with the turn's, so the answer can reveal what the provider echoes.
         details = mask_pii_fields(flow.details)
+        hold_for_telemetry(details.visibility)
         redaction = replace(
             redaction,
             visibility=redaction.visibility.merged_with(details.visibility),
@@ -364,12 +369,17 @@ class FormPath:
 
     def _stream_provider_answer(
         self,
-        response: DiscoveredAnswer,
+        response: ProviderAnswer,
         ask: Ask,
         redaction: _Redacted,
         form_turn: _FormTurn,
     ) -> AsyncGenerator[TurnEvent]:
-        evidence = assemble_evidence([(ask.id, response)], asks=(ask,))
+        evidence = assemble_evidence([(ask.id, response.answer)], asks=(ask,))
+        # The reply's tags join the turn's, so the farmer reads the real values.
+        redaction = replace(
+            redaction,
+            visibility=redaction.visibility.merged_with(response.visibility),
+        )
         return self._stream_answer(evidence, redaction, form_turn)
 
     async def _explain_failure_and_finish(
@@ -496,7 +506,7 @@ class FormPath:
         provider: ProviderCapability,
         visibility: Visibility,
         init_values: Mapping[str, str] | None = None,
-    ) -> DiscoveredAnswer | Failure:
+    ) -> ProviderAnswer | Failure:
         return await call_provider_action(
             form_turn,
             submission.values,
@@ -552,6 +562,8 @@ class FormPath:
 
         if isinstance(validated_form, ValidSubmission):
             masked_form = mask_pii_fields(validated_form)
+            hold_for_telemetry(masked_form.visibility)
+            release_provisional_hold()
             form = masked_form.submission
 
         texts = await self._redact_texts(form_turn, _free_text_of(form))

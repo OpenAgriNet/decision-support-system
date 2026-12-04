@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 
 from dss.core.forms.models import ActionReply, ActionSchema
 from dss.core.forms.service import build_action_attributes, without_farmer_values
@@ -21,6 +22,12 @@ FORM_ASK_ID = AskId(0)
 type InvocationCall = Callable[..., Awaitable[ActionReply]]
 
 
+@dataclass(frozen=True)
+class ProviderAnswer:
+    answer: DiscoveredAnswer
+    visibility: Visibility  # the tags the reply's marked fields became
+
+
 async def call_provider_action(  # noqa: PLR0913
     provider: ProviderCapability,
     action: ActionSchema,
@@ -30,16 +37,22 @@ async def call_provider_action(  # noqa: PLR0913
     transaction_id: NetworkTransactionID,
     visibility: Visibility,
     init_values: Mapping[str, str] | None = None,
-) -> DiscoveredAnswer | Failure:
+) -> ProviderAnswer | Failure:
     invocation_call = _invocation_call_for(action, invocation)
     body = build_action_attributes(action, provider, values, init_values=init_values)
     try:
         reply = await invocation_call(
-            provider, body, transaction_id, visibility=visibility
+            provider,
+            body,
+            transaction_id,
+            visibility=visibility,
+            marked_reply_paths=action.marked_reply_paths,
         )
     except ProviderCallFailedError as failed:
         return _as_failure(failed)
-    return _as_answer(provider, reply, action)
+    return ProviderAnswer(
+        answer=_as_answer(provider, reply, action), visibility=reply.visibility
+    )
 
 
 def _invocation_call_for(

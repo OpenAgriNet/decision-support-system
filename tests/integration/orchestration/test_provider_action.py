@@ -7,10 +7,9 @@ from dss.core.forms.models import (
     FormContext,
 )
 from dss.core.planner.models import Failure
-from dss.core.provider_discovery.models import DiscoveredAnswer
 from dss.core.redaction.visibility import NOTHING_HELD
 from dss.core.shared.models import ProviderAction, ProviderFailureKind
-from dss.orchestration.provider_action import call_provider_action
+from dss.orchestration.provider_action import ProviderAnswer, call_provider_action
 from dss.ports.invocation import ProviderCallFailedError
 from tests.support.fakes import RecordingActionInvocation
 from tests.support.providers import grievance_provider
@@ -129,9 +128,25 @@ async def test_the_init_values_fill_what_waits_for_init() -> None:
 async def test_the_reply_loses_the_farmers_values() -> None:
     response = await _call(SUPPORT, RecordingActionInvocation(FILED))
 
-    assert isinstance(response, DiscoveredAnswer)
-    assert response.provider_id == "pmfby-provider"
-    assert response.attributes == {"case": {"ticketNo": "100626000099001"}}
+    assert isinstance(response, ProviderAnswer)
+    assert response.answer.provider_id == "pmfby-provider"
+    assert response.answer.attributes == {"case": {"ticketNo": "100626000099001"}}
+
+
+async def test_the_reply_s_marked_fields_reach_the_answer_as_tags_it_can_reveal() -> (
+    None
+):
+    status = STATUS.model_copy(update={"marked_reply_paths": ("case.reply",)})
+    replied = {"case": {"ticketNo": "T-1", "reply": "Paid on 2 Nov."}}
+
+    response = await _call(status, RecordingActionInvocation(replied))
+
+    assert isinstance(response, ProviderAnswer)
+    tagged = response.answer.attributes
+    assert tagged == {
+        "case": {"ticketNo": "T-1", "reply": "«reply_status_case_reply_1»"}
+    }
+    assert response.visibility.reveal(tagged) == replied
 
 
 async def test_a_failed_call_becomes_a_failure_with_its_kind_and_reason() -> None:

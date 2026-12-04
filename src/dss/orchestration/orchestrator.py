@@ -110,6 +110,7 @@ from dss.core.shared.models import (
 from dss.core.stream_response.citations import CitationNumbers
 from dss.core.stream_response.service import ComposeStream
 from dss.core.translation.service import EdgeTranslation, TurnTranslation
+from dss.observability.concealment import hold_for_telemetry
 from dss.observability.stages import Stage
 from dss.observability.trace_log import trace_component
 from dss.orchestration.answer_stream import AnswerStream
@@ -368,6 +369,7 @@ class TextPath:
             redaction = await self._components.redact(
                 texts_of(turn), transaction_id=turn.transaction_id
             )
+        hold_for_telemetry(redaction.visibility)
         farmer_turn = with_texts(turn, redaction.texts)
         recorder.redacted(found=redaction.found, failed=redaction.failed)
         self._turns.opened(ctx, farmer_turn)

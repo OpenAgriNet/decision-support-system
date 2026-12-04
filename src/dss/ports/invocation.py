@@ -58,6 +58,7 @@ class ProviderActionInvocation(Protocol):
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
+        marked_reply_paths: tuple[str, ...] = (),
     ) -> ActionReply: ...
 
     async def support(
@@ -67,6 +68,7 @@ class ProviderActionInvocation(Protocol):
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
+        marked_reply_paths: tuple[str, ...] = (),
     ) -> ActionReply:
         """File ``attributes`` with the provider, or raise ``ProviderCallFailedError``.
 
@@ -83,6 +85,7 @@ class ProviderActionInvocation(Protocol):
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
+        marked_reply_paths: tuple[str, ...] = (),
     ) -> ActionReply:
         """Read the case ``attributes`` name, or raise ``ProviderCallFailedError``.
 
