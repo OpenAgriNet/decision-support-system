@@ -46,7 +46,7 @@ async def call_provider_action(  # noqa: PLR0913
             body,
             transaction_id,
             visibility=visibility,
-            marked_reply_paths=action.marked_reply_paths,
+            reply_marks=action.reply_marks,
         )
     except ProviderCallFailedError as failed:
         return _as_failure(failed)

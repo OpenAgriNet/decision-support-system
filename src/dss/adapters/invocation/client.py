@@ -30,7 +30,7 @@ from dss.adapters.network import SelectContext
 from dss.adapters.network.models import InitContext, StatusContext, SupportContext
 from dss.adapters.network_common import classify_status_code
 from dss.adapters.observability.tracing import open_span
-from dss.core.forms.models import ActionReply
+from dss.core.forms.models import NO_REPLY_MARKS, ActionReply, ReplyMarks
 from dss.core.provider_discovery.models import (
     DiscoveredAnswer,
     FailureClass,
@@ -337,7 +337,7 @@ class HttpCapabilityInvocation:
         transaction_id: str,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         with _record_provider_call("dss.init", capability):
             request_body = build_init_request(
@@ -353,8 +353,7 @@ class HttpCapabilityInvocation:
             reply_reader = ActionReplyReader(
                 read_attributes=read_commitment_attributes,
                 visibility=visibility,
-                marked_paths=marked_reply_paths,
-                action="init",
+                reply_marks=reply_marks,
             )
             # Never retried: each try can text the farmer a new OTP.
             try:
@@ -381,7 +380,7 @@ class HttpCapabilityInvocation:
         transaction_id: str,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         """The path is the Beckn convention; the pack's README never names it."""
 
@@ -400,8 +399,7 @@ class HttpCapabilityInvocation:
             reply_reader = ActionReplyReader(
                 read_attributes=read_support_channel,
                 visibility=visibility,
-                marked_paths=marked_reply_paths,
-                action="support",
+                reply_marks=reply_marks,
             )
             try:
                 response = await self._post(
@@ -429,7 +427,7 @@ class HttpCapabilityInvocation:
         transaction_id: str,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         """The path is the Beckn convention, as `/support` is."""
 
@@ -449,8 +447,7 @@ class HttpCapabilityInvocation:
             reply_reader = ActionReplyReader(
                 read_attributes=read_commitment_attributes,
                 visibility=visibility,
-                marked_paths=marked_reply_paths,
-                action="status",
+                reply_marks=reply_marks,
             )
             try:
                 response = await self._post(

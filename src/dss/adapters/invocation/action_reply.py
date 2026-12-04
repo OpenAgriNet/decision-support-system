@@ -8,8 +8,7 @@ from typing import Any
 
 import httpx
 
-from dss.core.forms.models import ActionReply
-from dss.core.forms.service import mask_reply_pii
+from dss.core.forms.models import ActionReply, ReplyMarks
 from dss.core.redaction.visibility import Visibility
 
 type AttributesReader = Callable[[object], dict[str, Any]]
@@ -22,13 +21,10 @@ class ActionReplyReader:
 
     read_attributes: AttributesReader
     visibility: Visibility
-    marked_paths: tuple[str, ...]
-    action: str
+    reply_marks: ReplyMarks
 
     def read(self, response: httpx.Response) -> ActionReply:
-        masked = mask_reply_pii(
-            self.read_attributes(self.visibility.conceal_body(response.json())),
-            marked_paths=self.marked_paths,
-            action=self.action,
+        masked = self.reply_marks.mask(
+            self.read_attributes(self.visibility.conceal_body(response.json()))
         )
         return ActionReply(attributes=masked.attributes, visibility=masked.visibility)

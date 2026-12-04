@@ -11,8 +11,7 @@ from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from dss.core.forms.models import ActionReply
-from dss.core.forms.service import mask_reply_pii
+from dss.core.forms.models import NO_REPLY_MARKS, ActionReply, ReplyMarks
 from dss.core.intent.models import Scheme, SchemeEntry, SubjectCategory
 from dss.core.planner.models import Skill
 from dss.core.provider_discovery.models import ProviderCapability
@@ -305,7 +304,7 @@ class ActionCall:
     attributes: dict
     transaction_id: NetworkTransactionID
     visibility: Visibility
-    marked_reply_paths: tuple[str, ...] = ()
+    reply_marks: ReplyMarks = NO_REPLY_MARKS
 
     def sent(self) -> dict:
         # What the provider receives: the client reveals the tags at the POST.
@@ -336,7 +335,7 @@ class RecordingActionInvocation:
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         return self._answer(
             ActionCall(
@@ -345,7 +344,7 @@ class RecordingActionInvocation:
                 attributes,
                 transaction_id,
                 visibility,
-                marked_reply_paths,
+                reply_marks,
             )
         )
 
@@ -356,7 +355,7 @@ class RecordingActionInvocation:
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         return self._answer(
             ActionCall(
@@ -365,7 +364,7 @@ class RecordingActionInvocation:
                 attributes,
                 transaction_id,
                 visibility,
-                marked_reply_paths,
+                reply_marks,
             )
         )
 
@@ -376,7 +375,7 @@ class RecordingActionInvocation:
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         return self._answer(
             ActionCall(
@@ -385,7 +384,7 @@ class RecordingActionInvocation:
                 attributes,
                 transaction_id,
                 visibility,
-                marked_reply_paths,
+                reply_marks,
             )
         )
 
@@ -399,9 +398,7 @@ class RecordingActionInvocation:
             failure.reason = call.visibility.conceal(failure.reason)
         if failure is not None:
             raise failure
-        masked = mask_reply_pii(
-            call.visibility.conceal_body(self._replies.get(call.action, self._reply)),
-            marked_paths=call.marked_reply_paths,
-            action=call.action.value,
+        masked = call.reply_marks.mask(
+            call.visibility.conceal_body(self._replies.get(call.action, self._reply))
         )
         return ActionReply(attributes=masked.attributes, visibility=masked.visibility)

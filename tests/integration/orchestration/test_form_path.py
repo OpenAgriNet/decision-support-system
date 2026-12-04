@@ -17,6 +17,7 @@ from dss.adapters.sinks.memory import MemoryTurnSink
 from dss.config.clarification_text_loader import load_clarification_text
 from dss.core.channel.service import answer_for_session_busy
 from dss.core.forms.models import (
+    NO_REPLY_MARKS,
     ActionReply,
     ChallengeMethod,
     FieldErrorEntry,
@@ -29,6 +30,7 @@ from dss.core.forms.models import (
     FormErrorBlock,
     FormStatus,
     FormSubmission,
+    ReplyMarks,
 )
 from dss.core.forms.service import WITHHELD, build_form_registry, with_init_awaited
 from dss.core.intent.models import Ask, InteractionType, Scheme, SubjectCategory
@@ -1434,7 +1436,7 @@ class _SupportInFlight(RecordingActionInvocation):
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         self.in_flight.set()
         await anyio.sleep_forever()

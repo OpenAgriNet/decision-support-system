@@ -14,6 +14,7 @@ from dss.adapters.invocation.client import (
     HttpCapabilityInvocation,
     build_status_request,
 )
+from dss.core.forms.models import ReplyMarks
 from dss.core.redaction.visibility import Visibility
 from dss.core.shared.models import ProviderFailureKind
 from dss.ports.invocation import ProviderCallFailedError
@@ -280,7 +281,7 @@ async def test_marked_reply_fields_and_an_echoed_otp_come_back_as_tags(
             ATTRIBUTES,
             "txn-1",
             visibility=_HOLDS_OTP,
-            marked_reply_paths=("grievance.description",),
+            reply_marks=ReplyMarks(action="status", paths=("grievance.description",)),
         )
 
     tag = "«reply_status_grievance_description_1»"

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal, Protocol
 
-from dss.core.forms.models import ActionReply
+from dss.core.forms.models import NO_REPLY_MARKS, ActionReply, ReplyMarks
 from dss.core.provider_discovery.models import DiscoveredAnswer, ProviderCapability
 from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.shared.models import ProviderFailureKind
@@ -58,7 +58,7 @@ class ProviderActionInvocation(Protocol):
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply: ...
 
     async def support(
@@ -68,7 +68,7 @@ class ProviderActionInvocation(Protocol):
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         """File ``attributes`` with the provider, or raise ``ProviderCallFailedError``.
 
@@ -85,7 +85,7 @@ class ProviderActionInvocation(Protocol):
         transaction_id: NetworkTransactionID,
         *,
         visibility: Visibility = NOTHING_HELD,
-        marked_reply_paths: tuple[str, ...] = (),
+        reply_marks: ReplyMarks = NO_REPLY_MARKS,
     ) -> ActionReply:
         """Read the case ``attributes`` name, or raise ``ProviderCallFailedError``.
 

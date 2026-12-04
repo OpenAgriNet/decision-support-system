@@ -12,9 +12,10 @@ from dss.core.forms.models import (
     FormDefinition,
     FormSubmission,
     PiiClass,
+    ReplyMarks,
     ValidSubmission,
 )
-from dss.core.forms.service import mask_pii_fields, mask_reply_pii, validate_submission
+from dss.core.forms.service import mask_pii_fields, validate_submission
 from tests.support.grievance_pack import (
     PMFBY_STATUS,
     PMFBY_SUPPORT,
@@ -174,7 +175,7 @@ def test_marked_reply_fields_become_tags_the_answer_can_reveal() -> None:
         "case": {"reply": "claim approved", "ticketNo": "T-9"},
     }
 
-    masked = mask_reply_pii(reply, marked_paths=MARKED_REPLY, action="status")
+    masked = ReplyMarks(action="status", paths=MARKED_REPLY).mask(reply)
 
     assert masked.attributes == {
         "enrolmentId": "«reply_status_enrolment_id_1»",
@@ -187,7 +188,7 @@ def test_marked_reply_fields_become_tags_the_answer_can_reveal() -> None:
 def test_a_reply_value_already_a_tag_keeps_its_tag() -> None:
     reply = {"enrolmentId": "«form_support_enrolment_id_2»", "case": {}}
 
-    masked = mask_reply_pii(reply, marked_paths=MARKED_REPLY, action="status")
+    masked = ReplyMarks(action="status", paths=MARKED_REPLY).mask(reply)
 
     assert masked.attributes == reply
     assert masked.visibility.values == {}
@@ -196,7 +197,7 @@ def test_a_reply_value_already_a_tag_keeps_its_tag() -> None:
 def test_two_actions_never_share_a_reply_tag() -> None:
     reply = {"enrolmentId": "MH1234567890"}
 
-    init = mask_reply_pii(reply, marked_paths=MARKED_REPLY, action="init")
-    status = mask_reply_pii(reply, marked_paths=MARKED_REPLY, action="status")
+    init = ReplyMarks(action="init", paths=MARKED_REPLY).mask(reply)
+    status = ReplyMarks(action="status", paths=MARKED_REPLY).mask(reply)
 
     assert init.attributes != status.attributes
