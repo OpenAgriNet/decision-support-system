@@ -46,7 +46,10 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   client: the endpoint is the seam, and routing is `otel/collector.yaml`.
 - Tracing: OpenTelemetry over OTLP. Span code lives in `orchestration/` and
   `adapters/` only; `core/` never opens one (ADR-0012), which
-  `tests/unit/test_core_isolation.py` enforces.
+  `tests/unit/test_core_isolation.py` enforces. The DSS builds the span and
+  log exporters, not logfire, and wraps each so the turn's tagged values are
+  concealed before export (ADR-0028). Wherever a tag is made, record it with
+  `observability/concealment.py` `hold_for_telemetry`.
 - Metrics: same endpoint, same slot pattern (ADR-0012 §6). Turn and stage duration,
   counts, tokens and cost as `dss.*`; HTTP request metrics from
   `opentelemetry-instrumentation-fastapi`. On by default (`OTEL_METRICS_EXPORTER=otlp`)
@@ -61,6 +64,7 @@ Do not duplicate architecture, domain model, or design-decision detail here — 
   A filter adds the turn's ids (`transaction_id`, `turn_message_id`,
   `session_id`, `sender_id`) to every line; stderr prints them as `key=value`.
   One access line per HTTP request; the `/openapi.json` health probe only when it fails.
+  Exported records and stderr lines have the turn's held values concealed.
 - Place sources: an ordered chain behind `AreaLookup`. The area CSV first, then
   Photon (an OpenStreetMap place search) over HTTP when `DSS_PHOTON_BASE_URL` is
   set. An optional cache on `async-lru`, off by default. Counted in

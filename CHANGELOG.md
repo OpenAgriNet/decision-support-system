@@ -3,6 +3,18 @@
 ## [Unreleased]
 
 ### Added
+- An OTP a provider echoes back, in a reply or an error, becomes its tag, so it
+  no longer reaches the composer, a span or a log line. It is matched only
+  where it stands alone, so a date or an amount with the same digits is kept
+  (#210, ADR-0028)
+- Fields a pack marks `x-oan-pii` in a provider's reply become tags before the
+  model or telemetry sees them; the farmer's answer shows the real values (#210)
+- Spans, exported log records and stderr lines have the turn's personal values
+  replaced by their tags before they leave, Langfuse included. The DSS builds
+  its OTLP span and log exporters itself; `OTEL_TRACES_EXPORTER=none` still
+  turns traces off (#210, ADR-0028)
+- The debug line of an `init`, `support` or `status` reply now holds the
+  reply's attributes, tagged, not the whole body (#210)
 - A form field the pack types as a date (`format: date`) is sent with
   `kind: "date"`, so an app can show a date picker; its value is
   `YYYY-MM-DD`. A date field always carries a pattern, the ISO one when the
