@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
@@ -12,10 +11,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from dss.core.channel.models import ClarificationText, ComposedAnswer
-from dss.core.forms.paths import set_at, value_at
-from dss.core.forms.tags import tag_for
 from dss.core.provider_discovery.models import ProviderCapability
-from dss.core.redaction.visibility import NOTHING_HELD, TAG, Visibility
+from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.shared.models import (
     Cause,
     MessageReference,
@@ -163,10 +160,6 @@ class ActionSchema(BaseModel):
     marked_reply_paths: tuple[str, ...] = ()
     # The pack's `x-jsonld`: the `@context` and `@type` every call carries.
     jsonld: Mapping[str, str] = {}
-
-    @property
-    def reply_marks(self) -> ReplyMarks:
-        return ReplyMarks(action=self.context.action, paths=self.marked_reply_paths)
 
     def needs_init(self) -> bool:
         return bool(self.init_fields())
@@ -362,61 +355,6 @@ class FailureExit:
     cause: Cause
     text: TextChoice
     hands_form_back: bool
-
-
-@dataclass(frozen=True)
-class MaskedSubmission:
-    submission: ValidSubmission  # every PII field's value swapped for its tag
-    visibility: Visibility  # tag → real value
-
-
-@dataclass(frozen=True)
-class MaskedReply:
-    attributes: Mapping[str, object]  # every marked value swapped for its tag
-    visibility: Visibility  # tag → real value
-
-
-@dataclass(frozen=True)
-class ReplyMarks:
-    """The fields a pack marks personal in one action's reply."""
-
-    action: str
-    paths: tuple[str, ...] = ()
-
-    def mask(self, attributes: Mapping[str, object]) -> MaskedReply:
-        """``attributes`` with each marked value swapped for a tag. Run after
-        concealing: a value the farmer typed comes back already a tag, and
-        keeps it."""
-
-        values = {
-            path: value
-            for path in self.paths
-            if _is_maskable(value := value_at(attributes, path))
-        }
-        tags = {
-            path: tag_for("reply", self.action, path, position)
-            for position, path in enumerate(self.paths, start=1)
-            if path in values
-        }
-        masked = copy.deepcopy(dict(attributes))
-        for path, tag in tags.items():
-            set_at(masked, path, tag)
-        return MaskedReply(
-            attributes=masked,
-            visibility=Visibility(
-                values={tag: str(values[path]) for path, tag in tags.items()}
-            ),
-        )
-
-
-def _is_maskable(value: object) -> bool:
-    if isinstance(value, str):
-        return bool(value) and TAG.fullmatch(value) is None
-    return isinstance(value, int | float) and not isinstance(value, bool)
-
-
-# A call whose pack marks nothing in its reply: masking leaves it as it came.
-NO_REPLY_MARKS = ReplyMarks(action="")
 
 
 class ActionReply(BaseModel):

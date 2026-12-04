@@ -37,19 +37,15 @@ from dss.core.forms.models import (
     FormRecords,
     FormSubmission,
     JsonScalar,
-    MaskedSubmission,
-    PiiClass,
     TextChoice,
     UnknownForm,
     ValidSubmission,
 )
 from dss.core.forms.paths import set_at, value_at
 from dss.core.forms.registry import FormLookup, FormRegistry
-from dss.core.forms.tags import tag_for
 from dss.core.intent.models import Ask
 from dss.core.planner.models import Failure
 from dss.core.provider_discovery.models import DiscoveryResult, ProviderCapability
-from dss.core.redaction.visibility import Visibility
 from dss.core.schema_packs.models import SchemaPackFiles, SchemaPackSkipped
 from dss.core.schema_packs.service import PACK_DEFECTS, is_api_pack
 from dss.core.shared.models import (
@@ -430,34 +426,6 @@ def free_text_of(valid: ValidSubmission) -> tuple[str, ...]:
         and field.kind in _TYPED_KINDS
         and field.name in valid.values
     )
-
-
-def mask_pii_fields(valid: ValidSubmission) -> MaskedSubmission:
-    pii_fields = {
-        position: field
-        for position, field in enumerate(valid.definition.fields, start=1)
-        if field.pii_class is not None and field.name in valid.values
-    }
-    tags = {
-        field.name: _pii_tag_for(valid.definition.context, field.name, position)
-        for position, field in pii_fields.items()
-    }
-    credentials = frozenset(
-        tags[field.name]
-        for field in pii_fields.values()
-        if field.pii_class == PiiClass.CREDENTIAL
-    )
-    return MaskedSubmission(
-        submission=valid.model_copy(update={"values": {**valid.values, **tags}}),
-        visibility=Visibility(
-            values={tag: valid.values[name] for name, tag in tags.items()},
-            credentials=credentials,
-        ),
-    )
-
-
-def _pii_tag_for(context: FormContext, field_name: str, position: int) -> str:
-    return tag_for("form", context.action, field_name, position)
 
 
 # What the audit record and the trace hold in place of a farmer's value.

@@ -9,7 +9,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal, Protocol
 
-from dss.core.forms.models import NO_REPLY_MARKS, ActionReply, ReplyMarks
+from dss.core.forms.masking import NO_REPLY_MARKS, ReplyMarks
+from dss.core.forms.models import ActionReply
 from dss.core.provider_discovery.models import DiscoveredAnswer, ProviderCapability
 from dss.core.redaction.visibility import NOTHING_HELD, Visibility
 from dss.core.shared.models import ProviderFailureKind

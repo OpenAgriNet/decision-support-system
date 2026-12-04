@@ -4,6 +4,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
+from dss.core.forms.masking import reply_marks_for
 from dss.core.forms.models import ActionReply, ActionSchema
 from dss.core.forms.service import build_action_attributes, without_farmer_values
 from dss.core.intent.models import AskId
@@ -46,7 +47,7 @@ async def call_provider_action(  # noqa: PLR0913
             body,
             transaction_id,
             visibility=visibility,
-            reply_marks=action.reply_marks,
+            reply_marks=reply_marks_for(action),
         )
     except ProviderCallFailedError as failed:
         return _as_failure(failed)

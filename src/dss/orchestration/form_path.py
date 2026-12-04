@@ -29,6 +29,7 @@ from dss.core.forms.init_flow import (
     find_waiting_flow,
     with_details_form_done,
 )
+from dss.core.forms.masking import mask_pii_fields
 from dss.core.forms.models import (
     ActionSchema,
     FlowEnding,
@@ -50,7 +51,6 @@ from dss.core.forms.service import (
     end_for_unknown_form,
     free_text_of,
     is_done,
-    mask_pii_fields,
     validate_submission,
     with_form_done,
     withhold_values,

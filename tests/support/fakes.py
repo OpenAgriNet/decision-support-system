@@ -11,7 +11,8 @@ from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from dss.core.forms.models import NO_REPLY_MARKS, ActionReply, ReplyMarks
+from dss.core.forms.masking import NO_REPLY_MARKS, ReplyMarks
+from dss.core.forms.models import ActionReply
 from dss.core.intent.models import Scheme, SchemeEntry, SubjectCategory
 from dss.core.planner.models import Skill
 from dss.core.provider_discovery.models import ProviderCapability

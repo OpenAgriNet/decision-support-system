@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 import pytest
 
+from dss.core.forms.masking import ReplyMarks, mask_pii_fields
 from dss.core.forms.models import (
     FieldDefinition,
     FieldKind,
@@ -12,10 +13,9 @@ from dss.core.forms.models import (
     FormDefinition,
     FormSubmission,
     PiiClass,
-    ReplyMarks,
     ValidSubmission,
 )
-from dss.core.forms.service import mask_pii_fields, validate_submission
+from dss.core.forms.service import validate_submission
 from tests.support.grievance_pack import (
     PMFBY_STATUS,
     PMFBY_SUPPORT,

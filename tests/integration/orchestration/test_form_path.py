@@ -16,8 +16,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from dss.adapters.sinks.memory import MemoryTurnSink
 from dss.config.clarification_text_loader import load_clarification_text
 from dss.core.channel.service import answer_for_session_busy
+from dss.core.forms.masking import NO_REPLY_MARKS, ReplyMarks
 from dss.core.forms.models import (
-    NO_REPLY_MARKS,
     ActionReply,
     ChallengeMethod,
     FieldErrorEntry,
@@ -30,7 +30,6 @@ from dss.core.forms.models import (
     FormErrorBlock,
     FormStatus,
     FormSubmission,
-    ReplyMarks,
 )
 from dss.core.forms.service import WITHHELD, build_form_registry, with_init_awaited
 from dss.core.intent.models import Ask, InteractionType, Scheme, SubjectCategory

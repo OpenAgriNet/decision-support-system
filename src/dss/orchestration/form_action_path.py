@@ -30,6 +30,7 @@ from dss.core.forms.init_flow import (
     find_waiting_flow,
     offers_action,
 )
+from dss.core.forms.masking import mask_pii_fields
 from dss.core.forms.models import (
     FlowEnding,
     FormAction,
@@ -37,7 +38,6 @@ from dss.core.forms.models import (
     FormContext,
 )
 from dss.core.forms.registry import FormLookup
-from dss.core.forms.service import mask_pii_fields
 from dss.core.intent.models import Ask
 from dss.core.planner.models import Failure
 from dss.core.redaction.visibility import Visibility

@@ -30,7 +30,8 @@ from dss.adapters.network import SelectContext
 from dss.adapters.network.models import InitContext, StatusContext, SupportContext
 from dss.adapters.network_common import classify_status_code
 from dss.adapters.observability.tracing import open_span
-from dss.core.forms.models import NO_REPLY_MARKS, ActionReply, ReplyMarks
+from dss.core.forms.masking import NO_REPLY_MARKS, ReplyMarks
+from dss.core.forms.models import ActionReply
 from dss.core.provider_discovery.models import (
     DiscoveredAnswer,
     FailureClass,

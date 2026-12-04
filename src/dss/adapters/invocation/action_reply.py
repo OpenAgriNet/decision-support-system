@@ -8,7 +8,8 @@ from typing import Any
 
 import httpx
 
-from dss.core.forms.models import ActionReply, ReplyMarks
+from dss.core.forms.masking import ReplyMarks
+from dss.core.forms.models import ActionReply
 from dss.core.redaction.visibility import Visibility
 
 type AttributesReader = Callable[[object], dict[str, Any]]

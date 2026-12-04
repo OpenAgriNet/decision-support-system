@@ -14,7 +14,7 @@ from dss.adapters.invocation.client import (
     HttpCapabilityInvocation,
     build_status_request,
 )
-from dss.core.forms.models import ReplyMarks
+from dss.core.forms.masking import ReplyMarks
 from dss.core.redaction.visibility import Visibility
 from dss.core.shared.models import ProviderFailureKind
 from dss.ports.invocation import ProviderCallFailedError
