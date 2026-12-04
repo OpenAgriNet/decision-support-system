@@ -6,7 +6,6 @@ assembled by the caller; this module only wraps them in the network envelope.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -15,11 +14,12 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import httpx
-from pydantic import ValidationError
 
 from dss.adapters.http_client import HttpClient, RetryPredicate
 from dss.adapters.invocation.failures import kind_of, reason_of, was_not_taken_in
 from dss.adapters.invocation.replies import (
+    MALFORMED_RESPONSE,
+    ActionReplyReader,
     read_commitment_attributes,
     read_select_answers,
     read_support_channel,
@@ -29,7 +29,6 @@ from dss.adapters.network.models import InitContext, StatusContext, SupportConte
 from dss.adapters.network_common import classify_status_code
 from dss.adapters.observability.tracing import open_span
 from dss.core.forms.models import ActionReply
-from dss.core.forms.service import mask_reply_pii
 from dss.core.provider_discovery.models import (
     DiscoveredAnswer,
     FailureClass,
@@ -60,8 +59,6 @@ __all__ = [
     "build_status_request",
     "build_support_request",
 ]
-
-_MALFORMED_RESPONSE = (json.JSONDecodeError, UnicodeDecodeError, ValidationError)
 
 _DEFAULT_STATUS_DESCRIPTOR = {"code": "DRAFT", "name": "Draft"}
 _DEFAULT_OFFER_ID = "offer:open-data"
@@ -322,7 +319,7 @@ class HttpCapabilityInvocation:
                     provider_id=capability.provider_id,
                     provider_name=capability.provider_name,
                 )
-            except _MALFORMED_RESPONSE as exc:
+            except MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("select", capability) from exc
             for key, value in _select_outcome(answers).items():
                 call.set_attribute(key, value)
@@ -348,7 +345,7 @@ class HttpCapabilityInvocation:
                 transaction_id=transaction_id,
                 timestamp=_now(),
             )
-            reply_reader = _ActionReplyReader(
+            reply_reader = ActionReplyReader(
                 read_attributes=read_commitment_attributes,
                 visibility=visibility,
                 marked_paths=marked_reply_paths,
@@ -369,7 +366,7 @@ class HttpCapabilityInvocation:
                 ) from error
             try:
                 return reply_reader.read(response)
-            except _MALFORMED_RESPONSE as exc:
+            except MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("init", capability) from exc
 
     async def support(
@@ -395,7 +392,7 @@ class HttpCapabilityInvocation:
                 transaction_id=transaction_id,
                 timestamp=_now(),
             )
-            reply_reader = _ActionReplyReader(
+            reply_reader = ActionReplyReader(
                 read_attributes=read_support_channel,
                 visibility=visibility,
                 marked_paths=marked_reply_paths,
@@ -417,7 +414,7 @@ class HttpCapabilityInvocation:
                 ) from error
             try:
                 return reply_reader.read(response)
-            except _MALFORMED_RESPONSE as exc:
+            except MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("support", capability) from exc
 
     async def status(
@@ -444,7 +441,7 @@ class HttpCapabilityInvocation:
                 transaction_id=transaction_id,
                 timestamp=_now(),
             )
-            reply_reader = _ActionReplyReader(
+            reply_reader = ActionReplyReader(
                 read_attributes=read_commitment_attributes,
                 visibility=visibility,
                 marked_paths=marked_reply_paths,
@@ -466,7 +463,7 @@ class HttpCapabilityInvocation:
                 ) from error
             try:
                 return reply_reader.read(response)
-            except _MALFORMED_RESPONSE as exc:
+            except MALFORMED_RESPONSE as exc:
                 raise _unreadable_reply_error("status", capability) from exc
 
     async def _post(  # noqa: PLR0913
@@ -522,36 +519,6 @@ class HttpCapabilityInvocation:
             **call_log.fields,
         )
         return response
-
-
-type _AttributesReader = Callable[[object], dict[str, Any]]
-
-
-@dataclass(frozen=True)
-class _ActionReplyReader:
-    """Reads a reply with every held value concealed, then the pack's marked
-    fields tagged, so neither the debug line nor the caller sees one."""
-
-    read_attributes: _AttributesReader
-    visibility: Visibility
-    marked_paths: tuple[str, ...]
-    action: str
-
-    def read(self, response: httpx.Response) -> ActionReply:
-        masked = mask_reply_pii(
-            self.read_attributes(self.visibility.conceal_body(response.json())),
-            marked_paths=self.marked_paths,
-            action=self.action,
-        )
-        return ActionReply(attributes=masked.attributes, visibility=masked.visibility)
-
-    def body_to_log(self, response: httpx.Response) -> object:
-        # Read again for the log: a parse is cheap, and `_post` stays one shape.
-        # A reply it cannot read is logged without its body: no fields to tag.
-        try:
-            return self.read(response).attributes
-        except _MALFORMED_RESPONSE:
-            return None
 
 
 @dataclass(frozen=True)

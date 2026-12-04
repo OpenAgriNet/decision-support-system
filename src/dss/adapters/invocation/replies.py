@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pydantic.alias_generators import to_camel
 
 from dss.adapters.network_common import SourceReference, extract_source_reference
+from dss.core.forms.models import ActionReply
+from dss.core.forms.service import mask_reply_pii
 from dss.core.provider_discovery.models import DiscoveredAnswer
+from dss.core.redaction.visibility import Visibility
+
+# What a reply that cannot be read raises, whichever step fails.
+MALFORMED_RESPONSE = (json.JSONDecodeError, UnicodeDecodeError, ValidationError)
 
 
 class _WireModel(BaseModel):
@@ -129,3 +139,33 @@ def _to_answer(
         source_name=source.source_name if source else None,
         source_url=source.source_url if source else None,
     )
+
+
+type AttributesReader = Callable[[object], dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class ActionReplyReader:
+    """Reads a reply with every held value concealed, then the pack's marked
+    fields tagged, so neither the debug line nor the caller sees one."""
+
+    read_attributes: AttributesReader
+    visibility: Visibility
+    marked_paths: tuple[str, ...]
+    action: str
+
+    def read(self, response: httpx.Response) -> ActionReply:
+        masked = mask_reply_pii(
+            self.read_attributes(self.visibility.conceal_body(response.json())),
+            marked_paths=self.marked_paths,
+            action=self.action,
+        )
+        return ActionReply(attributes=masked.attributes, visibility=masked.visibility)
+
+    def body_to_log(self, response: httpx.Response) -> object:
+        # Read again for the log: a parse is cheap, and `_post` stays one shape.
+        # A reply it cannot read is logged without its body: no fields to tag.
+        try:
+            return self.read(response).attributes
+        except MALFORMED_RESPONSE:
+            return None
