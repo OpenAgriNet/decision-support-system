@@ -16,10 +16,10 @@ from uuid import uuid4
 import httpx
 
 from dss.adapters.http_client import HttpClient, RetryPredicate
+from dss.adapters.invocation.action_reply import ActionReplyReader
 from dss.adapters.invocation.failures import kind_of, reason_of, was_not_taken_in
 from dss.adapters.invocation.replies import (
     MALFORMED_RESPONSE,
-    ActionReplyReader,
     read_commitment_attributes,
     read_select_answers,
     read_support_channel,
